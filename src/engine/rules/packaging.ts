@@ -3,6 +3,8 @@ import type { ByteClaimRequest, Rule } from '../types.js';
 
 const DOCS_BASE = 'https://github.com/arjunrawal1/appsize/blob/main/docs/rules.md';
 const PLAIN_JS_MIN_BYTES = 500 * 1024; // 500 KB
+const LOCALIZATION_FLOOR_BYTES = 100 * 1024; // 100 KB
+const LOCALIZATION_FLOOR_SHARE = 0.01; // 1% of bundle download size
 
 export const debugArtifactsRule: Rule = {
   meta: {
@@ -441,11 +443,11 @@ export const localizationBloatRule: Rule = {
     platforms: ['ios', 'android'],
     tags: ['ios', 'android', 'packaging', 'localization'],
     title: 'Localization bloat across bundled locales',
-    summary: 'Excessive .lproj locales (>= 15 or >= 5% of download) or unpruned Android resource locales.',
+    summary: 'Excessive .lproj locales (>= 15 with >= 100 KB or >= 1% of download, or >= 5% and >= 512 KB) or unpruned Android resource locales.',
     rationale:
       'Transitive third-party SDKs frequently bundle dozens of unused localization resources, inflating both iOS `.lproj` bundles and Android `resources.arsc`.',
     detection:
-      'On iOS aggregates `.lproj` files (>= thresholds.localizationMinCount or >= thresholds.localizationMinShare with >= 512 KB). On Android APKs (or AABs with language splits disabled), flags `resourceTable.locales.length >= thresholds.localizationMinCount`.',
+      'On iOS aggregates `.lproj` files and fires when either (a) locale count >= thresholds.localizationMinCount AND total `.lproj` download bytes >= 100 KB or >= min(1%, thresholds.localizationMinShare) of bundle download size, or (b) total `.lproj` download bytes >= 512 KB AND >= thresholds.localizationMinShare of bundle download size. On Android APKs (or AABs with language splits disabled), flags `resourceTable.locales.length >= thresholds.localizationMinCount`.',
     remediation:
       'Audit supported locales (`CFBundleLocalizations` on iOS; `androidResources.localeFilters` / `resConfigs` on Android) and prune unused SDK locales.',
     fixKind: 'packaging',
@@ -466,8 +468,13 @@ export const localizationBloatRule: Rule = {
 
       const totalLocDownload = locFiles.reduce((s, f) => s + f.compressedSize, 0);
       const ratio = totalLocDownload / Math.max(1, ctx.downloadSize);
+      const shareFloor = Math.min(LOCALIZATION_FLOOR_SHARE, minShare);
+      const meetsCountCondition =
+        ctx.ios.localizations.length >= minCount &&
+        (totalLocDownload >= LOCALIZATION_FLOOR_BYTES || ratio >= shareFloor);
+      const meetsShareCondition = totalLocDownload >= 512 * 1024 && ratio >= minShare;
 
-      if (ctx.ios.localizations.length < minCount && (totalLocDownload < 512 * 1024 || ratio < minShare)) {
+      if (!meetsCountCondition && !meetsShareCondition) {
         return null;
       }
 

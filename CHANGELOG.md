@@ -5,6 +5,14 @@ All notable changes to `appsize` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-03
+
+### Fixed
+- **Container-Scoped `Assets.car` Deduplication (`duplication/duplicate-assets-car-and-loose`):** Scoped loose-file vs `Assets.car` asset name matching to the same bundle container (main `.app` root, `Frameworks/*.framework`, `PlugIns/*.appex`, or `*.bundle`) and skipped loose web assets inside Safari Web Extension `.appex` containers (detected via `manifest.json`) to eliminate cross-bundle false positives.
+- **Single-Scale `1x` `Assets.car` Thinning Accuracy (`estimatedAssetsCarThinningSavings`):** Retained single-scale `1x` bitmaps as `universal` when no `@2x`/`@3x` iPhone/universal sibling exists in the same `Assets.car`, matching Apple App Thinning behavior instead of over-subtracting them as `1x-legacy`.
+- **Minimum Size/Share Floor for `packaging/localization-bloat`:** Required total `.lproj` download size of at least `100 KB` or `1%` of bundle download size (respecting configured `localizationMinShare` overrides) before firing on high locale counts, eliminating zero-impact warnings from tiny third-party SDK `.lproj` directories.
+- **Safari Web Extension Fix Guidance (`assets/oversized-loose-images`):** Tailored remediation instructions when flagged loose PNG/JPEG images reside inside a Safari Web Extension `.appex` (`manifest.json`) to recommend resizing to rendered dimensions and converting to WebP/AVIF instead of moving them into `Assets.car` (with combined guidance when mixed with native app loose images).
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

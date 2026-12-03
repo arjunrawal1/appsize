@@ -41,7 +41,7 @@ Run `appsize rules list` or `appsize rules explain <rule>` from the CLI to inspe
 | [`packaging/aab-splits-disabled`](#packagingaab-splits-disabled) | Packaging | `warn` | Android | `packaging` | Yes (struct) | BundleConfig.pb disables ABI, screen density, or language splits. |
 | [`packaging/android-extract-native-libs-mismatch`](#packagingandroid-extract-native-libs-mismatch) | Packaging | `warn` | Android | `packaging` | Yes (struct) | Uncompressed .so paired with extractNativeLibs=true (double install size) or compressed .so with extractNativeLibs=false. |
 | [`packaging/debug-artifacts`](#packagingdebug-artifacts) | Packaging | `error` | iOS, Android | `packaging` | Yes | .dSYM, .js.map, .hbc.map, .bc, .a, .pdb, .swiftmodule/.swiftdoc/.swiftinterface in release bundle. |
-| [`packaging/localization-bloat`](#packaginglocalization-bloat) | Packaging | `warn` | iOS, Android | `packaging` | Yes | Excessive .lproj locales (>= 15 or >= 5% of download) or unpruned Android resource locales. |
+| [`packaging/localization-bloat`](#packaginglocalization-bloat) | Packaging | `warn` | iOS, Android | `packaging` | Yes | Excessive .lproj locales (>= 15 with >= 100 KB or >= 1% of download, or >= 5% and >= 512 KB) or unpruned Android resource locales. |
 | [`packaging/multi-abi-universal-apk`](#packagingmulti-abi-universal-apk) | Packaging | `error` | Android | `packaging` | Yes | Universal APK shipping multiple native ABIs instead of AAB or per-ABI splits. |
 | [`packaging/rn-hermes-debug-info`](#packagingrn-hermes-debug-info) | Packaging | `warn` | iOS, Android | `packaging` | Yes | Hermes .hbc bytecode includes non-empty trailing debug info table (debugInfoOffset > 0). |
 | [`packaging/rn-js-instead-of-hermes`](#packagingrn-js-instead-of-hermes) | Packaging | `warn` | iOS, Android | `packaging` | Yes | Large plain JS bundle (>= 500 KB) shipped instead of Hermes .hbc bytecode, or unminified JS. |
@@ -289,7 +289,7 @@ Run `appsize rules list` or `appsize rules explain <rule>` from the CLI to inspe
 
 - **Rationale:** Large loose PNG and JPEG assets bypass modern lossy/lossless codecs (HEIC/WebP) and Asset Catalog compression/thinning.
 - **Detection:** Flags loose .png, .jpg, and .jpeg files whose uncompressed size is >= thresholds.oversizedImageBytes (default 100 KB).
-- **Remediation:** Move iOS images into Assets.car with HEIF/lossy compression or convert large photos to HEIC/WebP; on Android convert drawables to WebP.
+- **Remediation:** Move native iOS images into Assets.car with HEIF/lossy compression or convert large photos to HEIC/WebP; for Safari Web Extension images, resize to rendered dimensions and convert to WebP/AVIF; on Android convert drawables to WebP.
 
 ### `assets/uncompressed-media`
 
@@ -444,7 +444,7 @@ Run `appsize rules list` or `appsize rules explain <rule>` from the CLI to inspe
 | Tags | `ios`, `android`, `packaging`, `localization` |
 
 - **Rationale:** Transitive third-party SDKs frequently bundle dozens of unused localization resources, inflating both iOS `.lproj` bundles and Android `resources.arsc`.
-- **Detection:** On iOS aggregates `.lproj` files (>= thresholds.localizationMinCount or >= thresholds.localizationMinShare with >= 512 KB). On Android APKs (or AABs with language splits disabled), flags `resourceTable.locales.length >= thresholds.localizationMinCount`.
+- **Detection:** On iOS aggregates `.lproj` files and fires when either (a) locale count >= thresholds.localizationMinCount AND total `.lproj` download bytes >= 100 KB or >= min(1%, thresholds.localizationMinShare) of bundle download size, or (b) total `.lproj` download bytes >= 512 KB AND >= thresholds.localizationMinShare of bundle download size. On Android APKs (or AABs with language splits disabled), flags `resourceTable.locales.length >= thresholds.localizationMinCount`.
 - **Remediation:** Audit supported locales (`CFBundleLocalizations` on iOS; `androidResources.localeFilters` / `resConfigs` on Android) and prune unused SDK locales.
 
 ### `packaging/multi-abi-universal-apk`
@@ -623,7 +623,7 @@ Run `appsize rules list` or `appsize rules explain <rule>` from the CLI to inspe
 | Tags | `ios`, `duplication`, `assets`, `assets-car` |
 
 - **Rationale:** Including an image or font in both `.xcassets` (compiled into `Assets.car`) and Copy Bundle Resources ships two copies of the same asset inside the app.
-- **Detection:** Matches normalized basenames of loose image/font files against named renditions inside `Assets.car` (excluding Xcode-generated `AppIcon*` and `LaunchImage*` files).
+- **Detection:** Matches normalized basenames of loose image/font files against named renditions inside the same bundle container's `Assets.car` (excluding Xcode-generated `AppIcon*`/`LaunchImage*` files and Safari Web Extension `.appex` containers with `manifest.json`).
 - **Remediation:** Remove the loose duplicate file from Copy Bundle Resources and load it from the Asset Catalog via `UIImage(named:)` / `Image(...)`.
 
 ### `duplication/duplicate-files`

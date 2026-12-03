@@ -2,6 +2,7 @@ import path from 'node:path';
 import { UnsupportedCompressionMethodError } from '../../archive/zip.js';
 import type { FindingFile } from '../../types.js';
 import type { ByteClaimRequest, Rule } from '../types.js';
+import { findSafariWebExtensionContainers, getIosBundleContainer } from './ios-bundle-helpers.js';
 
 const DOCS_BASE = 'https://github.com/arjunrawal1/appsize/blob/main/docs/rules.md';
 
@@ -338,7 +339,7 @@ export const oversizedLooseImagesRule: Rule = {
     detection:
       'Flags loose .png, .jpg, and .jpeg files whose uncompressed size is >= thresholds.oversizedImageBytes (default 100 KB).',
     remediation:
-      'Move iOS images into Assets.car with HEIF/lossy compression or convert large photos to HEIC/WebP; on Android convert drawables to WebP.',
+      'Move native iOS images into Assets.car with HEIF/lossy compression or convert large photos to HEIC/WebP; for Safari Web Extension images, resize to rendered dimensions and convert to WebP/AVIF; on Android convert drawables to WebP.',
     fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsoversized-loose-images`,
   },
@@ -346,6 +347,12 @@ export const oversizedLooseImagesRule: Rule = {
     const threshold = ctx.config.thresholds.oversizedImageBytes;
     const files: FindingFile[] = [];
     const claims: ByteClaimRequest[] = [];
+    const isIos = ctx.platform === 'ios';
+    const safariWebExtensions = isIos
+      ? findSafariWebExtensionContainers(ctx.files)
+      : new Set<string>();
+    let webExtensionImageCount = 0;
+    let regularImageCount = 0;
 
     for (const file of ctx.files) {
       if (ctx.isFileIgnored(file.path)) continue;
@@ -358,12 +365,18 @@ export const oversizedLooseImagesRule: Rule = {
       const savingsRatio = ext === '.png' ? 0.55 : 0.35;
       const dl = Math.round(file.compressedSize * savingsRatio);
       const inst = Math.round(file.uncompressedSize * savingsRatio);
+      const inWebExt = isIos && safariWebExtensions.has(getIosBundleContainer(file.path));
+      if (inWebExt) {
+        webExtensionImageCount += 1;
+      } else {
+        regularImageCount += 1;
+      }
 
       files.push({
         path: file.path,
         downloadBytes: dl,
         installBytes: inst,
-        detail: `${ext.slice(1).toUpperCase()} (${Math.round(savingsRatio * 100)}% est. savings)`,
+        detail: `${ext.slice(1).toUpperCase()}${inWebExt ? ', Safari Web Extension' : ''} (${Math.round(savingsRatio * 100)}% est. savings)`,
       });
       claims.push({
         filePath: file.path,
@@ -375,29 +388,65 @@ export const oversizedLooseImagesRule: Rule = {
 
     if (files.length === 0) return null;
 
-    const isIos = ctx.platform === 'ios';
+    const allWebExt = isIos && webExtensionImageCount > 0 && regularImageCount === 0;
+    const mixedWebExt = isIos && webExtensionImageCount > 0 && regularImageCount > 0;
+
+    let description: string;
+    let fixSummary: string;
+    let fixSteps: string[];
+
+    if (allWebExt) {
+      description =
+        'Large loose PNG/JPEG images inside a Safari Web Extension bypass modern web image codecs (WebP/AVIF) or ship at larger dimensions than rendered.';
+      fixSummary =
+        'Resize Safari Web Extension images to their actual rendered dimensions and convert PNG/JPEG files to WebP or AVIF.';
+      fixSteps = [
+        'Resize each oversized Safari Web Extension image to its actual rendered pixel dimensions (accounting for 2x/3x display density where needed).',
+        'Convert large PNG/JPEG web extension images to WebP (`cwebp -q 82`) or AVIF and update references in extension HTML/CSS/JS/manifest.',
+      ];
+    } else if (mixedWebExt) {
+      description =
+        'Large loose PNG/JPEG assets bypass modern lossy/lossless codecs (HEIC/WebP/AVIF) and, for native app bundles, Asset Catalog compression.';
+      fixSummary =
+        'For Safari Web Extension images, resize to actual rendered dimensions and convert to WebP/AVIF (web extensions cannot serve `Assets.car` to web pages); for native app images, move into Asset Catalogs (`Assets.car`) with HEIF/lossy compression or convert to HEIC/WebP.';
+      fixSteps = [
+        'For Safari Web Extension images (inside `.appex` with `manifest.json`), resize to actual rendered dimensions and convert to WebP (`cwebp -q 82`) or AVIF rather than moving them into `.xcassets`.',
+        'For native app loose PNG/JPEG assets, move them into `.xcassets` so `actool` compiles and thins them per device scale, or convert large photographic assets to HEIC/WebP.',
+      ];
+    } else if (isIos) {
+      description =
+        'Large loose PNG/JPEG assets bypass modern lossy/lossless image codecs and asset catalog compression.';
+      fixSummary =
+        'Move images into Asset Catalogs (`Assets.car`) with HEIF/lossy compression or convert large photos to HEIC/WebP.';
+      fixSteps = [
+        'Move loose PNG/JPEG assets into `.xcassets` so `actool` compiles and thins them per device scale.',
+        'Convert large photographic assets to HEIC or lossy WebP and verify visual quality.',
+      ];
+    } else {
+      description =
+        'Large loose PNG/JPEG assets bypass modern lossy/lossless image codecs and asset catalog compression.';
+      fixSummary =
+        'Convert large PNG/JPEG drawables to lossy/lossless WebP (`cwebp` or Android Studio Convert to WebP).';
+      fixSteps = [
+        'Convert large PNG/JPEG drawables to WebP using `cwebp -q 82` or Android Studio "Convert to WebP".',
+        'Use VectorDrawable XML for flat icons and simple illustrations.',
+      ];
+    }
+
     return {
       title: `${files.length} oversized loose PNG/JPEG image${files.length === 1 ? '' : 's'} (>= ${Math.round(threshold / 1024)} KB)`,
-      description:
-        'Large loose PNG/JPEG assets bypass modern lossy/lossless image codecs and asset catalog compression.',
+      description,
       evidence: {
         imageCount: files.length,
         thresholdBytes: threshold,
+        ...(webExtensionImageCount > 0
+          ? { safariWebExtensionImageCount: webExtensionImageCount }
+          : {}),
       },
       fix: {
         kind: 'asset-optimization',
-        summary: isIos
-          ? 'Move images into Asset Catalogs (`Assets.car`) with HEIF/lossy compression or convert large photos to HEIC/WebP.'
-          : 'Convert large PNG/JPEG drawables to lossy/lossless WebP (`cwebp` or Android Studio Convert to WebP).',
-        steps: isIos
-          ? [
-              'Move loose PNG/JPEG assets into `.xcassets` so `actool` compiles and thins them per device scale.',
-              'Convert large photographic assets to HEIC or lossy WebP and verify visual quality.',
-            ]
-          : [
-              'Convert large PNG/JPEG drawables to WebP using `cwebp -q 82` or Android Studio "Convert to WebP".',
-              'Use VectorDrawable XML for flat icons and simple illustrations.',
-            ],
+        summary: fixSummary,
+        steps: fixSteps,
       },
       files,
       claims,

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { UnsupportedCompressionMethodError } from '../../archive/zip.js';
 import type { FileEntryReport, FindingFile } from '../../types.js';
 import type { ByteClaimRequest, Rule } from '../types.js';
+import { findSafariWebExtensionContainers, getIosBundleContainer } from './ios-bundle-helpers.js';
 
 const DOCS_BASE = 'https://github.com/arjunrawal1/appsize/blob/main/docs/rules.md';
 
@@ -457,7 +458,7 @@ export const duplicateAssetsCarAndLooseRule: Rule = {
     rationale:
       'Including an image or font in both `.xcassets` (compiled into `Assets.car`) and Copy Bundle Resources ships two copies of the same asset inside the app.',
     detection:
-      'Matches normalized basenames of loose image/font files against named renditions inside `Assets.car` (excluding Xcode-generated `AppIcon*` and `LaunchImage*` files).',
+      'Matches normalized basenames of loose image/font files against named renditions inside the same bundle container\'s `Assets.car` (excluding Xcode-generated `AppIcon*`/`LaunchImage*` files and Safari Web Extension `.appex` containers with `manifest.json`).',
     remediation:
       'Remove the loose duplicate file from Copy Bundle Resources and load it from the Asset Catalog via `UIImage(named:)` / `Image(...)`.',
     fixKind: 'deduplication',
@@ -466,20 +467,27 @@ export const duplicateAssetsCarAndLooseRule: Rule = {
   run(ctx) {
     if (!ctx.ios || ctx.ios.assetsCars.length === 0) return null;
 
-    const carAssetNames = new Map<string, string>(); // normalized name -> car path
+    const carAssetsByContainer = new Map<string, Map<string, string>>(); // container -> (normalized name -> car path)
     for (const car of ctx.ios.assetsCars) {
       if (!car.bomValid) continue;
+      const container = getIosBundleContainer(car.path);
+      let containerMap = carAssetsByContainer.get(container);
       for (const r of car.namedAssets) {
         const norm = r.name.trim().toLowerCase();
         if (!norm || isSystemGeneratedLooseIcon(norm)) continue;
-        if (!carAssetNames.has(norm)) {
-          carAssetNames.set(norm, car.path);
+        if (!containerMap) {
+          containerMap = new Map<string, string>();
+          carAssetsByContainer.set(container, containerMap);
+        }
+        if (!containerMap.has(norm)) {
+          containerMap.set(norm, car.path);
         }
       }
     }
 
-    if (carAssetNames.size === 0) return null;
+    if (carAssetsByContainer.size === 0) return null;
 
+    const safariWebExtensions = findSafariWebExtensionContainers(ctx.files);
     const files: FindingFile[] = [];
     const claims: ByteClaimRequest[] = [];
     const matchedNames = new Set<string>();
@@ -488,6 +496,12 @@ export const duplicateAssetsCarAndLooseRule: Rule = {
       if (ctx.isFileIgnored(file.path) || ctx.ledger.isWholeFileClaimed(file.path)) continue;
       const ext = path.extname(file.path.toLowerCase());
       if (!LOOSE_ASSET_EXTS.has(ext)) continue;
+
+      const container = getIosBundleContainer(file.path);
+      if (safariWebExtensions.has(container)) continue;
+
+      const carAssetNames = carAssetsByContainer.get(container);
+      if (!carAssetNames) continue;
 
       const normName = normalizeLooseAssetBaseName(file.path);
       if (!normName || isSystemGeneratedLooseIcon(normName)) continue;

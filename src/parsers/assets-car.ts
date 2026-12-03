@@ -788,6 +788,20 @@ export function parseAssetsCar(
     });
   }
 
+  // Apple App Thinning retains single-scale 1x bitmaps when no @2x/@3x iPhone/universal
+  // sibling exists in the same Assets.car; only classify 1x as 1x-legacy when a Retina sibling exists.
+  const retinaPhoneOrUniversalNames = new Set<string>();
+  for (const r of renditions) {
+    if ((r.scale ?? 0) >= 2 && (r.idiom === 'universal' || r.idiom === 'phone')) {
+      retinaPhoneOrUniversalNames.add(r.name);
+    }
+  }
+  for (const r of renditions) {
+    if (r.thinningBucket === '1x-legacy' && !retinaPhoneOrUniversalNames.has(r.name)) {
+      r.thinningBucket = 'universal';
+    }
+  }
+
   // Include facet names that were not represented in RENDITIONS (e.g. minimal/fallback catalogs)
   for (const name of facetNames) {
     if (!seenFacetNames.has(name)) {

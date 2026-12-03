@@ -684,6 +684,30 @@ describe('Deep CoreUI Assets.car parser', () => {
           payload: Buffer.alloc(4_000, 0x11),
         },
         {
+          facetName: 'LegacyBadge',
+          identifier: 12,
+          scale: 2,
+          idiom: 1, // phone sibling so 1x is genuinely 1x-legacy
+          width: 128,
+          height: 128,
+          pixelFormat4cc: 'ARGB',
+          chunkKind: 'MLEC',
+          celmEncoding: 9, // HEVC
+          payload: Buffer.alloc(8_000, 0x12),
+        },
+        {
+          facetName: 'SingleScaleIllustration',
+          identifier: 17,
+          scale: 1,
+          idiom: 0, // universal single-scale bitmap (no @2x/@3x sibling)
+          width: 200,
+          height: 200,
+          pixelFormat4cc: 'ARGB',
+          chunkKind: 'MLEC',
+          celmEncoding: 4, // LZFSE
+          payload: Buffer.alloc(6_000, 0x13),
+        },
+        {
           facetName: 'VectorIcon',
           identifier: 13,
           scale: 1,
@@ -735,8 +759,8 @@ describe('Deep CoreUI Assets.car parser', () => {
 
     const info = parseAssetsCar(car, 'Assets.car', Math.round(car.length * 0.8), car.length);
     expect(info.bomValid).toBe(true);
-    expect(info.renditionCount).toBe(8);
-    expect(info.parsedRenditionCount).toBe(8);
+    expect(info.renditionCount).toBe(10);
+    expect(info.parsedRenditionCount).toBe(10);
     expect(info.unparsedRenditionCount).toBe(0);
     expect(info.catalogOverheadBytes).toBeGreaterThan(0);
     expect(info.totalRenditionPayloadBytes).toBeGreaterThan(350_000);
@@ -774,9 +798,13 @@ describe('Deep CoreUI Assets.car parser', () => {
     expect(appLogo.encoding).toBe('RAW');
     expect(appLogo.uncompressedPayloadSize).toBe(300 * 300 * 2);
 
-    const legacy = info.namedAssets.find((r) => r.name === 'LegacyBadge')!;
+    const legacy = info.namedAssets.find((r) => r.name === 'LegacyBadge' && r.scale === 1)!;
     expect(legacy.encoding).toBe('HEVC');
     expect(legacy.thinningBucket).toBe('1x-legacy');
+
+    const singleScale = info.namedAssets.find((r) => r.name === 'SingleScaleIllustration')!;
+    expect(singleScale.scale).toBe(1);
+    expect(singleScale.thinningBucket).toBe('universal');
 
     const pdf = info.namedAssets.find((r) => r.name === 'VectorIcon')!;
     expect(pdf.pixelFormat).toBe('PDF');

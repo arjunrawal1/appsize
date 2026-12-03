@@ -1,6 +1,6 @@
 {
   "name": "appsize",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local-first, offline mobile app bundle size analyzer, 5-pillar diagnostic engine, zero-CDN interactive HTML treemap, and GitHub PR size-diff CLI for iOS, Android, React Native/Expo, and Flutter",
   "type": "module",
   "license": "MIT",

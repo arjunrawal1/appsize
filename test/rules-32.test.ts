@@ -895,7 +895,8 @@ describe('Pillar 3: Packaging (all 7 rules — positive & negative)', () => {
   it('packaging/localization-bloat fires on iOS >= 15 .lproj and Android APK >= 15 locales, passes clean', () => {
     const iosLocales = Array.from({ length: 16 }, (_, i) => ({
       path: `Payload/TestApp.app/l${i}.lproj/Localizable.strings`,
-      data: Buffer.from(`"k" = "v${i}";`),
+      data: prngBuf(8_000, 100 + i),
+      compress: false,
     }));
     const badIos = analyzeBundle(writeBundle('pkg-loc-ios-bad.ipa', makeBaseIosFiles(iosLocales)));
     expect(badIos.audit.findings.some((f) => f.ruleId === 'packaging/localization-bloat')).toBe(true);
