@@ -4,7 +4,9 @@ import { openBundleReader, type BundleReader } from '../archive/reader.js';
 import type { Pillar, ResolvedAppsizeConfig } from '../config/types.js';
 import type { RuleRegistry } from '../engine/registry.js';
 import { parseAndroidBundle } from '../parsers/android.js';
+import { analyzeFlutterBundle } from '../parsers/flutter.js';
 import { parseIosBundle } from '../parsers/ios.js';
+import { analyzeReactNativeBundle } from '../parsers/react-native.js';
 import {
   SCHEMA_VERSION,
   TOOL_VERSION,
@@ -91,6 +93,21 @@ export function analyzeBundle(
       const fairplayOverheadBytes = parsed.ios.fairplayOverheadBytes ?? 0;
       const installSize = parsed.ios.estimatedArm64InstallSize;
 
+      const reactNative = analyzeReactNativeBundle(
+        reader,
+        parsed.files,
+        parsed.entryPathMap,
+        downloadSize,
+        skippedChecks
+      );
+      const flutter = analyzeFlutterBundle(
+        reader,
+        parsed.files,
+        parsed.entryPathMap,
+        downloadSize,
+        { iosBinaries: parsed.ios.binaries, skippedChecks }
+      );
+
       const audit = runAudit({
         platform,
         format,
@@ -100,6 +117,8 @@ export function analyzeBundle(
         downloadSize,
         installSize,
         ios: parsed.ios,
+        reactNative,
+        flutter,
         config: options.config,
         registry: options.registry,
         categoriesFilter: options.categoriesFilter,
@@ -151,13 +170,30 @@ export function analyzeBundle(
         categories,
         files: sortedFiles,
         ios: parsed.ios,
+        ...(reactNative ? { reactNative } : {}),
+        ...(flutter ? { flutter } : {}),
         audit,
       };
     }
 
-    const parsed = parseAndroidBundle(reader, format as 'aab' | 'apk');
+    const parsed = parseAndroidBundle(reader, format as 'aab' | 'apk', skippedChecks);
     const downloadSize = parsed.android.estimatedPrimaryAbiDownloadSize;
     const installSize = parsed.android.estimatedPrimaryAbiInstallSize;
+
+    const reactNative = analyzeReactNativeBundle(
+      reader,
+      parsed.files,
+      parsed.entryPathMap,
+      downloadSize,
+      skippedChecks
+    );
+    const flutter = analyzeFlutterBundle(
+      reader,
+      parsed.files,
+      parsed.entryPathMap,
+      downloadSize,
+      { nativeLibs: parsed.android.nativeLibs, skippedChecks }
+    );
 
     const audit = runAudit({
       platform,
@@ -168,6 +204,8 @@ export function analyzeBundle(
       downloadSize,
       installSize,
       android: parsed.android,
+      reactNative,
+      flutter,
       config: options.config,
       registry: options.registry,
       categoriesFilter: options.categoriesFilter,
@@ -217,6 +255,8 @@ export function analyzeBundle(
       categories,
       files: sortedFiles,
       android: parsed.android,
+      ...(reactNative ? { reactNative } : {}),
+      ...(flutter ? { flutter } : {}),
       audit,
     };
   } finally {

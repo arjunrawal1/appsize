@@ -16,8 +16,10 @@ import type {
   ExpiredIgnoreNotice,
   FileEntryReport,
   Finding,
+  FlutterMetadata,
   IosMetadata,
   Platform,
+  ReactNativeMetadata,
   SkippedCheck,
 } from '../types.js';
 import { ByteOwnershipLedger } from './ledger.js';
@@ -35,6 +37,8 @@ export interface EngineRunInput {
   installSize: number;
   ios?: IosMetadata;
   android?: AndroidMetadata;
+  reactNative?: ReactNativeMetadata;
+  flutter?: FlutterMetadata;
   config?: ResolvedAppsizeConfig;
   registry: RuleRegistry;
   categoriesFilter?: readonly Pillar[];
@@ -131,6 +135,8 @@ export function runRuleEngine(input: EngineRunInput): AuditReport {
         installSize: input.installSize,
         ios: input.ios,
         android: input.android,
+        reactNative: input.reactNative,
+        flutter: input.flutter,
         config,
         ledger,
         isFileIgnored,

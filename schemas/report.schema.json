@@ -446,13 +446,163 @@
       ],
       "properties": {
         "format": { "type": "string", "enum": ["aab", "apk"] },
+        "manifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "packageName": { "type": "string" },
+            "versionName": { "type": "string" },
+            "versionCode": { "type": "integer" },
+            "minSdkVersion": { "type": "integer", "minimum": 0 },
+            "targetSdkVersion": { "type": "integer", "minimum": 0 },
+            "compileSdkVersion": { "type": "integer", "minimum": 0 },
+            "extractNativeLibs": { "type": "boolean" },
+            "debuggable": { "type": "boolean" },
+            "allowBackup": { "type": "boolean" },
+            "split": { "type": "string" }
+          }
+        },
+        "bundleConfig": {
+          "type": "object",
+          "required": [
+            "splitDimensions",
+            "abiSplitEnabled",
+            "densitySplitEnabled",
+            "languageSplitEnabled",
+            "uncompressedGlobs"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "bundletoolVersion": { "type": "string" },
+            "splitDimensions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["dimension", "negate"],
+                "additionalProperties": false,
+                "properties": {
+                  "dimension": {
+                    "type": "string",
+                    "enum": [
+                      "ABI",
+                      "SCREEN_DENSITY",
+                      "LANGUAGE",
+                      "TEXTURE_COMPRESSION_FORMAT",
+                      "DEVICE_TIER",
+                      "COUNTRY_SET",
+                      "UNSPECIFIED"
+                    ]
+                  },
+                  "negate": { "type": "boolean" }
+                }
+              }
+            },
+            "abiSplitEnabled": { "type": "boolean" },
+            "densitySplitEnabled": { "type": "boolean" },
+            "languageSplitEnabled": { "type": "boolean" },
+            "uncompressNativeLibraries": { "type": "boolean" },
+            "uncompressDexFiles": { "type": "boolean" },
+            "uncompressedGlobs": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "resourceTable": {
+          "type": "object",
+          "required": [
+            "format",
+            "packageCount",
+            "packageNames",
+            "stringPoolSize",
+            "stringCount",
+            "totalEntries",
+            "types",
+            "locales",
+            "densities"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "format": { "type": "string", "enum": ["arsc", "proto"] },
+            "packageCount": { "type": "integer", "minimum": 0 },
+            "packageNames": { "type": "array", "items": { "type": "string" } },
+            "stringPoolSize": { "type": "integer", "minimum": 0 },
+            "stringCount": { "type": "integer", "minimum": 0 },
+            "totalEntries": { "type": "integer", "minimum": 0 },
+            "types": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["type", "entryCount", "configCount", "bytes"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "type": "string" },
+                  "entryCount": { "type": "integer", "minimum": 0 },
+                  "configCount": { "type": "integer", "minimum": 0 },
+                  "bytes": { "type": "number", "minimum": 0 }
+                }
+              }
+            },
+            "locales": { "type": "array", "items": { "type": "string" } },
+            "densities": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "dexFiles": { "type": "array" },
+        "dexPackages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "packageName",
+              "classCount",
+              "methodCount",
+              "fieldCount",
+              "codeBytes",
+              "estimatedBytes"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "packageName": { "type": "string" },
+              "classCount": { "type": "integer", "minimum": 0 },
+              "methodCount": { "type": "integer", "minimum": 0 },
+              "fieldCount": { "type": "integer", "minimum": 0 },
+              "codeBytes": { "type": "number", "minimum": 0 },
+              "estimatedBytes": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
         "totalDexMethods": { "type": "integer", "minimum": 0 },
         "totalDexStrings": { "type": "integer", "minimum": 0 },
         "totalDexTypes": { "type": "integer", "minimum": 0 },
         "totalDexClasses": { "type": "integer", "minimum": 0 },
         "multidexCount": { "type": "integer", "minimum": 0 },
         "nativeLibs": { "type": "array" },
+        "nativeLibPackaging": {
+          "type": "object",
+          "required": [
+            "uncompressedCount",
+            "compressedCount",
+            "uncompressedBytes",
+            "compressedBytes",
+            "unaligned16KbCount",
+            "status"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "extractNativeLibs": { "type": "boolean" },
+            "uncompressedCount": { "type": "integer", "minimum": 0 },
+            "compressedCount": { "type": "integer", "minimum": 0 },
+            "uncompressedBytes": { "type": "number", "minimum": 0 },
+            "compressedBytes": { "type": "number", "minimum": 0 },
+            "unaligned16KbCount": { "type": "integer", "minimum": 0 },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "uncompressed-with-extract-true",
+                "compressed-with-extract-false",
+                "unknown"
+              ]
+            }
+          }
+        },
         "abis": { "type": "array" },
         "res": { "type": "object" },
         "assets": { "type": "object" },
@@ -462,6 +612,142 @@
         "estimatedPrimaryAbiDownloadSize": { "type": "number", "minimum": 0 },
         "estimatedPrimaryAbiInstallSize": { "type": "number", "minimum": 0 },
         "primaryAbi": { "type": "string" }
+      }
+    },
+    "reactNativeMetadata": {
+      "type": "object",
+      "required": [
+        "detected",
+        "isExpo",
+        "jsEngines",
+        "hasDualJsEngines",
+        "bundles",
+        "sourcemaps",
+        "totalJsBundleDownloadBytes",
+        "totalJsBundleInstallBytes",
+        "totalHermesDownloadBytes",
+        "totalHermesInstallBytes",
+        "totalHermesDebugInfoBytes",
+        "jsBundleSharePercent"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "detected": { "type": "boolean", "const": true },
+        "isExpo": { "type": "boolean" },
+        "jsEngines": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["hermes", "jsc", "v8"] }
+        },
+        "hasDualJsEngines": { "type": "boolean" },
+        "bundles": { "type": "array" },
+        "sourcemaps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "compressedSize", "uncompressedSize"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "compressedSize": { "type": "number", "minimum": 0 },
+              "uncompressedSize": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "totalJsBundleDownloadBytes": { "type": "number", "minimum": 0 },
+        "totalJsBundleInstallBytes": { "type": "number", "minimum": 0 },
+        "totalHermesDownloadBytes": { "type": "number", "minimum": 0 },
+        "totalHermesInstallBytes": { "type": "number", "minimum": 0 },
+        "totalHermesDebugInfoBytes": { "type": "number", "minimum": 0 },
+        "jsBundleSharePercent": { "type": "number", "minimum": 0 }
+      }
+    },
+    "flutterMetadata": {
+      "type": "object",
+      "required": [
+        "detected",
+        "appSnapshotDownloadBytes",
+        "appSnapshotInstallBytes",
+        "engineDownloadBytes",
+        "engineInstallBytes",
+        "flutterAssetsDownloadBytes",
+        "flutterAssetsInstallBytes",
+        "flutterAssetsFileCount",
+        "assetBreakdown",
+        "manifestAssetCount",
+        "manifestFontFamilies",
+        "noticesCompressedBytes",
+        "noticesUncompressedBytes",
+        "shaderCount",
+        "shaderBytes",
+        "nonTreeShakenIconFonts",
+        "hasUnsplitDebugInfo",
+        "unsplitDebugInfoBytes",
+        "unsplitDebugBinaries",
+        "flutterSharePercent"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "detected": { "type": "boolean", "const": true },
+        "appSnapshotDownloadBytes": { "type": "number", "minimum": 0 },
+        "appSnapshotInstallBytes": { "type": "number", "minimum": 0 },
+        "engineDownloadBytes": { "type": "number", "minimum": 0 },
+        "engineInstallBytes": { "type": "number", "minimum": 0 },
+        "flutterAssetsDownloadBytes": { "type": "number", "minimum": 0 },
+        "flutterAssetsInstallBytes": { "type": "number", "minimum": 0 },
+        "flutterAssetsFileCount": { "type": "integer", "minimum": 0 },
+        "assetBreakdown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["category", "fileCount", "compressedSize", "uncompressedSize"],
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": ["images", "fonts", "shaders", "manifests", "other"]
+              },
+              "fileCount": { "type": "integer", "minimum": 0 },
+              "compressedSize": { "type": "number", "minimum": 0 },
+              "uncompressedSize": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "manifestAssetCount": { "type": "integer", "minimum": 0 },
+        "manifestFontFamilies": { "type": "array", "items": { "type": "string" } },
+        "noticesCompressedBytes": { "type": "number", "minimum": 0 },
+        "noticesUncompressedBytes": { "type": "number", "minimum": 0 },
+        "shaderCount": { "type": "integer", "minimum": 0 },
+        "shaderBytes": { "type": "number", "minimum": 0 },
+        "nonTreeShakenIconFonts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "fontName", "compressedSize", "uncompressedSize"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "fontName": { "type": "string" },
+              "compressedSize": { "type": "number", "minimum": 0 },
+              "uncompressedSize": { "type": "number", "minimum": 0 }
+            }
+          }
+        },
+        "hasUnsplitDebugInfo": { "type": "boolean" },
+        "unsplitDebugInfoBytes": { "type": "number", "minimum": 0 },
+        "unsplitDebugBinaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "debugBytes", "detail"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "debugBytes": { "type": "number", "minimum": 0 },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "flutterSharePercent": { "type": "number", "minimum": 0 }
       }
     }
   },
@@ -494,6 +780,8 @@
     "files": { "type": "array", "items": { "$ref": "#/$defs/fileEntryReport" } },
     "ios": { "$ref": "#/$defs/iosMetadata" },
     "android": { "$ref": "#/$defs/androidMetadata" },
+    "reactNative": { "$ref": "#/$defs/reactNativeMetadata" },
+    "flutter": { "$ref": "#/$defs/flutterMetadata" },
     "audit": { "$ref": "#/$defs/auditReport" },
     "budget": { "$ref": "#/$defs/budgetEvaluation" }
   },

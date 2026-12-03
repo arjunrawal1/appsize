@@ -6,8 +6,10 @@ import type {
   AuditReport,
   BundleFormat,
   FileEntryReport,
+  FlutterMetadata,
   IosMetadata,
   Platform,
+  ReactNativeMetadata,
   SkippedCheck,
 } from '../types.js';
 
@@ -21,6 +23,8 @@ export interface AuditContext {
   installSize: number;
   ios?: IosMetadata;
   android?: AndroidMetadata;
+  reactNative?: ReactNativeMetadata;
+  flutter?: FlutterMetadata;
   config?: ResolvedAppsizeConfig;
   registry?: RuleRegistry;
   categoriesFilter?: readonly Pillar[];
@@ -41,6 +45,8 @@ export function runAudit(ctx: AuditContext): AuditReport {
     installSize: ctx.installSize,
     ios: ctx.ios,
     android: ctx.android,
+    reactNative: ctx.reactNative,
+    flutter: ctx.flutter,
     config: ctx.config,
     registry: ctx.registry ?? DEFAULT_REGISTRY,
     categoriesFilter: ctx.categoriesFilter,

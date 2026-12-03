@@ -4,16 +4,35 @@ export { ZipReader, type ZipEntry } from './archive/zip.js';
 export * from './config/index.js';
 export * from './engine/index.js';
 
+export { parseArsc } from './parsers/arsc.js';
 export { parseAssetsCar } from './parsers/assets-car.js';
+export { parseAxmlManifest, parseResStringPool, type ParsedResStringPool } from './parsers/axml.js';
 export { parseBinaryPlist, parsePlist, parseXmlPlist, type PlistValue } from './parsers/bplist.js';
-export { parseDexHeader } from './parsers/dex.js';
+export { aggregateDexPackages, extractPackagePrefix, parseDex, parseDexHeader } from './parsers/dex.js';
 export { extractAbiFromPath, parseElf } from './parsers/elf.js';
+export { analyzeFlutterBundle, parseFlutterAssetManifestBin } from './parsers/flutter.js';
 export { isMachOBuffer, parseMachO } from './parsers/macho.js';
 export {
   extractEntitlementEntries,
   extractMobileProvisionXml,
   parseMobileProvision,
 } from './parsers/mobileprovision.js';
+export {
+  decodeProtobufMessage,
+  parseBundleConfig,
+  parseProtoManifest,
+  parseProtoResourceTable,
+  readVarint,
+  type ProtobufField,
+} from './parsers/protobuf.js';
+export {
+  analyzeJsMinification,
+  analyzeReactNativeBundle,
+  HERMES_MAGIC,
+  isHermesBytecode,
+  parseHermesHeader,
+  type JsMinificationStats,
+} from './parsers/react-native.js';
 export { parseAndroidBundle, type ParsedAndroidBundle } from './parsers/android.js';
 export {
   parseIosBundle,

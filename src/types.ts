@@ -332,6 +332,24 @@ export interface IosMetadata {
   estimatedArm64InstallSize: number;
 }
 
+export interface DexPackageAttribution {
+  packageName: string;
+  classCount: number;
+  methodCount: number;
+  fieldCount: number;
+  codeBytes: number;
+  estimatedBytes: number;
+}
+
+export interface DexClassAttribution {
+  className: string;
+  packageName: string;
+  methodCount: number;
+  fieldCount: number;
+  codeBytes: number;
+  estimatedBytes: number;
+}
+
 export interface DexFileInfo {
   path: string;
   version: string;
@@ -343,6 +361,13 @@ export interface DexFileInfo {
   fieldIdsSize: number;
   methodIdsSize: number;
   classDefsSize: number;
+  codeBytes?: number;
+  debugInfoItemCount?: number;
+  obfuscatedClassCount?: number;
+  obfuscatedClassRatio?: number;
+  likelyObfuscated?: boolean;
+  packages?: DexPackageAttribution[];
+  topClasses?: DexClassAttribution[];
 }
 
 export interface ElfBinaryInfo {
@@ -360,6 +385,90 @@ export interface ElfBinaryInfo {
   debugSections: string[];
   isUnstripped: boolean;
   reclaimableBytes: number;
+  minLoadAlign?: number;
+  is16KbAligned?: boolean;
+  soname?: string;
+  neededLibs?: string[];
+  textSize?: number;
+  rodataSize?: number;
+  dataSize?: number;
+  dynsymSize?: number;
+  dynstrSize?: number;
+  compressionMethod?: number;
+  isUncompressedInArchive?: boolean;
+}
+
+export interface AndroidManifestInfo {
+  packageName?: string;
+  versionName?: string;
+  versionCode?: number;
+  minSdkVersion?: number;
+  targetSdkVersion?: number;
+  compileSdkVersion?: number;
+  extractNativeLibs?: boolean;
+  debuggable?: boolean;
+  allowBackup?: boolean;
+  split?: string;
+}
+
+export type AndroidSplitDimensionType =
+  | 'ABI'
+  | 'SCREEN_DENSITY'
+  | 'LANGUAGE'
+  | 'TEXTURE_COMPRESSION_FORMAT'
+  | 'DEVICE_TIER'
+  | 'COUNTRY_SET'
+  | 'UNSPECIFIED';
+
+export interface AndroidSplitDimensionInfo {
+  dimension: AndroidSplitDimensionType;
+  negate: boolean;
+}
+
+export interface AndroidBundleConfigInfo {
+  bundletoolVersion?: string;
+  splitDimensions: AndroidSplitDimensionInfo[];
+  abiSplitEnabled: boolean;
+  densitySplitEnabled: boolean;
+  languageSplitEnabled: boolean;
+  uncompressNativeLibraries?: boolean;
+  uncompressDexFiles?: boolean;
+  uncompressedGlobs: string[];
+}
+
+export interface AndroidResourceTypeBreakdown {
+  type: string;
+  entryCount: number;
+  configCount: number;
+  bytes: number;
+}
+
+export interface AndroidResourceTableInfo {
+  format: 'arsc' | 'proto';
+  packageCount: number;
+  packageNames: string[];
+  stringPoolSize: number;
+  stringCount: number;
+  totalEntries: number;
+  types: AndroidResourceTypeBreakdown[];
+  locales: string[];
+  densities: string[];
+}
+
+export type NativeLibPackagingStatus =
+  | 'ok'
+  | 'uncompressed-with-extract-true'
+  | 'compressed-with-extract-false'
+  | 'unknown';
+
+export interface AndroidNativeLibPackagingInfo {
+  extractNativeLibs?: boolean;
+  uncompressedCount: number;
+  compressedCount: number;
+  uncompressedBytes: number;
+  compressedBytes: number;
+  unaligned16KbCount: number;
+  status: NativeLibPackagingStatus;
 }
 
 export interface AndroidAbiInfo {
@@ -377,13 +486,18 @@ export interface AndroidBucketSize {
 
 export interface AndroidMetadata {
   format: 'aab' | 'apk';
+  manifest?: AndroidManifestInfo;
+  bundleConfig?: AndroidBundleConfigInfo;
+  resourceTable?: AndroidResourceTableInfo;
   dexFiles: DexFileInfo[];
+  dexPackages?: DexPackageAttribution[];
   totalDexMethods: number;
   totalDexStrings: number;
   totalDexTypes: number;
   totalDexClasses: number;
   multidexCount: number;
   nativeLibs: ElfBinaryInfo[];
+  nativeLibPackaging?: AndroidNativeLibPackagingInfo;
   abis: AndroidAbiInfo[];
   res: AndroidBucketSize;
   assets: AndroidBucketSize;
@@ -393,6 +507,108 @@ export interface AndroidMetadata {
   estimatedPrimaryAbiDownloadSize: number;
   estimatedPrimaryAbiInstallSize: number;
   primaryAbi?: string;
+}
+
+export type JsEngineKind = 'hermes' | 'jsc' | 'v8';
+
+export interface HermesBytecodeInfo {
+  version: number;
+  fileLength: number;
+  globalCodeIndex: number;
+  functionCount: number;
+  stringKindCount: number;
+  identifierCount: number;
+  stringCount: number;
+  overflowStringCount: number;
+  stringStorageSize: number;
+  bigIntCount: number;
+  bigIntStorageSize: number;
+  regExpCount: number;
+  regExpStorageSize: number;
+  arrayBufferSize: number;
+  objKeyBufferSize: number;
+  objValueBufferSize: number;
+  cjsModuleCount: number;
+  functionSourceCount: number;
+  debugInfoOffset: number;
+  debugInfoBytes: number;
+  hasDebugInfo: boolean;
+}
+
+export interface ReactNativeBundleFileInfo {
+  path: string;
+  kind: 'hermes' | 'js';
+  compressedSize: number;
+  uncompressedSize: number;
+  hermes?: HermesBytecodeInfo;
+  isMinified?: boolean;
+  whitespaceRatio?: number;
+  averageLineLength?: number;
+  hasSourceMappingUrl?: boolean;
+}
+
+export interface ReactNativeSourcemapInfo {
+  path: string;
+  compressedSize: number;
+  uncompressedSize: number;
+}
+
+export interface ReactNativeMetadata {
+  detected: true;
+  isExpo: boolean;
+  jsEngines: JsEngineKind[];
+  hasDualJsEngines: boolean;
+  bundles: ReactNativeBundleFileInfo[];
+  sourcemaps: ReactNativeSourcemapInfo[];
+  totalJsBundleDownloadBytes: number;
+  totalJsBundleInstallBytes: number;
+  totalHermesDownloadBytes: number;
+  totalHermesInstallBytes: number;
+  totalHermesDebugInfoBytes: number;
+  jsBundleSharePercent: number;
+}
+
+export interface FlutterAssetBucketSummary {
+  category: 'images' | 'fonts' | 'shaders' | 'manifests' | 'other';
+  fileCount: number;
+  compressedSize: number;
+  uncompressedSize: number;
+}
+
+export interface FlutterIconFontInfo {
+  path: string;
+  fontName: string;
+  compressedSize: number;
+  uncompressedSize: number;
+}
+
+export interface FlutterUnsplitDebugBinary {
+  path: string;
+  debugBytes: number;
+  detail: string;
+}
+
+export interface FlutterMetadata {
+  detected: true;
+  appSnapshotDownloadBytes: number;
+  appSnapshotInstallBytes: number;
+  engineDownloadBytes: number;
+  engineInstallBytes: number;
+  flutterAssetsDownloadBytes: number;
+  flutterAssetsInstallBytes: number;
+  flutterAssetsFileCount: number;
+  assetBreakdown: FlutterAssetBucketSummary[];
+  manifestAssetCount: number;
+  manifestFontFamilies: string[];
+  noticesCompressedBytes: number;
+  noticesUncompressedBytes: number;
+  shaderCount: number;
+  shaderBytes: number;
+  nonTreeShakenIconFonts: FlutterIconFontInfo[];
+  hasUnsplitDebugInfo: boolean;
+  unsplitDebugInfoBytes: number;
+  unsplitDebugBinaries: FlutterUnsplitDebugBinary[];
+  flutterSharePercent: number;
 }
 
 export type Confidence = 'high' | 'medium' | 'low';
@@ -525,6 +741,8 @@ export interface BundleAnalysis extends JsonEnvelope {
   files: FileEntryReport[];
   ios?: IosMetadata;
   android?: AndroidMetadata;
+  reactNative?: ReactNativeMetadata;
+  flutter?: FlutterMetadata;
   audit: AuditReport;
   budget?: BudgetEvaluation;
 }

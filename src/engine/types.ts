@@ -11,8 +11,10 @@ import type {
   FileEntryReport,
   FindingFile,
   FindingFix,
+  FlutterMetadata,
   IosMetadata,
   Platform,
+  ReactNativeMetadata,
   SkippedCheck,
 } from '../types.js';
 import type { ByteOwnershipLedger } from './ledger.js';
@@ -85,6 +87,8 @@ export interface RuleExecutionContext {
   installSize: number;
   ios?: IosMetadata;
   android?: AndroidMetadata;
+  reactNative?: ReactNativeMetadata;
+  flutter?: FlutterMetadata;
   config: ResolvedAppsizeConfig;
   ledger: ByteOwnershipLedger;
   isFileIgnored: (filePath: string) => boolean;
