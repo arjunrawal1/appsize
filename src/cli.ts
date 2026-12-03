@@ -121,6 +121,10 @@ Diff Options:
   --comment-id <tag>             Customize sticky marker (<!-- appsize-pr-comment:<tag> -->)
   --max-increase <size|%>        Fail (exit 1) if download delta exceeds bytes or percent
   --max-install-increase <s|%>   Fail (exit 1) if install delta exceeds bytes or percent
+  --no-renames                   Disable SHA-256 rename/move pairing in diff
+
+Init-CI Options:
+  appsize init-ci [--platform ios|android|both] [--baseline artifact|cache|file] [--output <path>] [--force]
 
 Rules Subcommands:
   appsize rules list [--category <p>] [--tag <t>] [--platform ios|android] [--configured] [--json]
@@ -138,39 +142,98 @@ General:
 `);
 }
 
-function generateWorkflowYaml(): string {
-  return `name: App Size Check
+type InitCiPlatform = 'ios' | 'android' | 'both';
+type InitCiBaseline = 'artifact' | 'cache' | 'file';
 
-on:
-  pull_request:
-    branches: [main]
+function generatePlatformJobYaml(
+  platform: 'ios' | 'android',
+  baseline: InitCiBaseline,
+  includeCommentId: boolean
+): string {
+  const isIos = platform === 'ios';
+  const jobName = includeCommentId ? `appsize-${platform}` : 'appsize';
+  const headPath = isIos ? 'build/MyApp.ipa' : 'build/app-release.aab';
+  const baseFile = isIos ? 'base-ios-appsize.json' : 'base-android-appsize.json';
+  const artifactName = includeCommentId ? `appsize-baseline-${platform}` : 'appsize-baseline';
+  const htmlFile = includeCommentId ? `appsize-diff-${platform}.html` : 'appsize-diff.html';
+  const treemapArtifact = includeCommentId ? `appsize-treemap-${platform}` : 'appsize-treemap';
+  const commentIdLine = includeCommentId ? `\n          comment-id: ${platform}` : '';
 
-permissions:
-  contents: read
-  pull-requests: write
+  const baselineLines =
+    baseline === 'file'
+      ? `          base: ${baseFile}\n          baseline-strategy: file`
+      : `          baseline-strategy: ${baseline}\n          baseline-artifact-name: ${artifactName}`;
 
-jobs:
-  appsize:
+  const saveStep =
+    baseline === 'file'
+      ? ''
+      : `
+      - name: Save ${platform.toUpperCase()} baseline snapshot on main
+        if: github.event_name == 'push'
+        uses: arjunrawal1/appsize@main
+        with:
+          head: ${headPath}
+          baseline-strategy: ${baseline}
+          baseline-artifact-name: ${artifactName}
+          save-baseline-artifact: true
+`;
+
+  return `  ${jobName}:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Replace the placeholder step below with your iOS (.ipa/.xcarchive)
-      # or Android (.aab/.apk) build / artifact download steps.
-      # Tip: Save a baseline snapshot on main with:
-      #   npx appsize inspect build/app-release.aab --json > base-appsize.json
-      - name: Compare bundle size and comment on PR
+      # Replace the placeholder step below with your ${isIos ? 'iOS (.ipa/.xcarchive)' : 'Android (.aab/.apk)'}
+      # build or artifact download step producing ${headPath}.
+      - name: Build or download ${platform.toUpperCase()} bundle
+        run: echo "Ensure ${headPath} is built or downloaded before running appsize"${saveStep}
+      - name: Compare ${platform.toUpperCase()} bundle size and comment on PR
+        if: github.event_name == 'pull_request'
         uses: arjunrawal1/appsize@main
         with:
-          base: base-appsize.json
-          head: build/app-release.aab
+${baselineLines}
+          head: ${headPath}
           max-increase: 500KB
-          # max-size: 50MB
-          html-report: appsize-diff.html
+          # max-size: ${isIos ? '50MB' : '35MB'}
+          # min-score: 75
+          # fail-on: error
+          html-report: ${htmlFile}
           upload-html-artifact: true
-          comment: true
+          artifact-name: ${treemapArtifact}
+          comment: true${commentIdLine}
 `;
+}
+
+function generateWorkflowYaml(
+  platform: InitCiPlatform = 'android',
+  baseline: InitCiBaseline = 'artifact'
+): string {
+  const pushTrigger =
+    baseline === 'file'
+      ? ''
+      : `  push:
+    branches: [main]
+`;
+  const actionsPerm = baseline === 'artifact' ? '  actions: read\n' : '';
+
+  const jobs =
+    platform === 'both'
+      ? `${generatePlatformJobYaml('ios', baseline, true)}\n${generatePlatformJobYaml('android', baseline, true)}`
+      : generatePlatformJobYaml(platform, baseline, false);
+
+  return `name: App Size Check
+
+on:
+${pushTrigger}  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+${actionsPerm}  pull-requests: write
+
+jobs:
+${jobs}`;
 }
 
 function parseOptionalValue(
@@ -568,6 +631,7 @@ function runDiffCommand(args: string[], io: CliIo): number {
   let warningExitCode: number | undefined;
   let fairplayEstimate: boolean | undefined;
   let thinFor: string | undefined;
+  let noRenames = false;
   let color: boolean | undefined;
   const categories: Pillar[] = [];
 
@@ -603,6 +667,8 @@ function runDiffCommand(args: string[], io: CliIo): number {
       quiet = true;
     } else if (arg === '--no-warnings') {
       noWarnings = true;
+    } else if (arg === '--no-renames') {
+      noRenames = true;
     } else if (arg === '--include-accepted') {
       includeAccepted = true;
     } else if (arg === '--no-color') {
@@ -719,7 +785,7 @@ function runDiffCommand(args: string[], io: CliIo): number {
     failOn,
   });
   const effectiveBudgets = resolveEffectiveBudgets(head.platform, config, cliBudgetOverrides);
-  const diff = diffAnalyses(base, head, effectiveBudgets);
+  const diff = diffAnalyses(base, head, effectiveBudgets, { detectRenames: !noRenames });
 
   const emitJsonToStdout = json || (jsonCompact && !jsonOut);
 
@@ -1299,7 +1365,20 @@ function runRulesCommand(args: string[], io: CliIo): number {
 
 function runInitCiCommand(args: string[], io: CliIo): number {
   let outputPath = '.github/workflows/appsize.yml';
+  let platform: InitCiPlatform = 'android';
+  let baseline: InitCiBaseline = 'artifact';
   let force = false;
+
+  const parsePlatform = (raw: string): InitCiPlatform => {
+    const lower = raw.trim().toLowerCase();
+    if (lower === 'ios' || lower === 'android' || lower === 'both') return lower;
+    throw new CliError('INVALID_ARGUMENTS', `--platform must be "ios", "android", or "both" (got "${raw}")`);
+  };
+  const parseBaseline = (raw: string): InitCiBaseline => {
+    const lower = raw.trim().toLowerCase();
+    if (lower === 'artifact' || lower === 'cache' || lower === 'file') return lower;
+    throw new CliError('INVALID_ARGUMENTS', `--baseline must be "artifact", "cache", or "file" (got "${raw}")`);
+  };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -1310,6 +1389,16 @@ function runInitCiCommand(args: string[], io: CliIo): number {
       i += 1;
     } else if (arg.startsWith('--output=')) {
       outputPath = arg.slice('--output='.length);
+    } else if (arg === '--platform') {
+      platform = parsePlatform(parseRequiredValue(args, i, '--platform'));
+      i += 1;
+    } else if (arg.startsWith('--platform=')) {
+      platform = parsePlatform(arg.slice('--platform='.length));
+    } else if (arg === '--baseline') {
+      baseline = parseBaseline(parseRequiredValue(args, i, '--baseline'));
+      i += 1;
+    } else if (arg.startsWith('--baseline=')) {
+      baseline = parseBaseline(arg.slice('--baseline='.length));
     } else if (arg === '-h' || arg === '--help') {
       printHelp(io);
       return 0;
@@ -1327,8 +1416,8 @@ function runInitCiCommand(args: string[], io: CliIo): number {
   }
 
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, generateWorkflowYaml(), 'utf8');
-  io.stdout(`Created GitHub Actions workflow at ${resolved}\n`);
+  fs.writeFileSync(resolved, generateWorkflowYaml(platform, baseline), 'utf8');
+  io.stdout(`Created GitHub Actions workflow (${platform}, baseline: ${baseline}) at ${resolved}\n`);
   return 0;
 }
 

@@ -2,6 +2,8 @@ import type { FindingFile } from '../../types.js';
 import type { ByteClaimRequest, Rule } from '../types.js';
 
 const DOCS_BASE = 'https://github.com/arjunrawal1/appsize/blob/main/docs/rules.md';
+const ALIGNMENT_64BIT_ABIS = new Set(['arm64-v8a', 'x86_64']);
+const UNOBFUSCATED_DEX_MIN_BYTES = 2 * 1024 * 1024; // 2 MB
 
 export const unusedMachOSlicesRule: Rule = {
   meta: {
@@ -17,11 +19,11 @@ export const unusedMachOSlicesRule: Rule = {
     platforms: ['ios'],
     tags: ['ios', 'macho', 'slices', 'binary'],
     title: 'Unused simulator or legacy Mach-O slices',
-    summary: 'Simulator (x86_64, i386) or legacy 32-bit (armv7*) Mach-O slices shipped in iOS bundle.',
+    summary: 'Simulator (x86_64, i386, arm64 simulator) or legacy 32-bit (armv7*) Mach-O slices shipped in iOS bundle.',
     rationale:
       'Fat Mach-O binaries containing simulator or 32-bit legacy slices cannot run on modern 64-bit iOS devices, inflate universal archives, and can trigger App Store submission failures.',
     detection:
-      'Parses FAT/FAT64 Mach-O headers and flags any slice whose CPU architecture is simulator or legacy 32-bit.',
+      'Parses FAT/FAT64 Mach-O headers and LC_BUILD_VERSION load commands to flag any simulator (including Apple Silicon arm64 simulator) or legacy 32-bit slice.',
     remediation:
       'Distribute vendor SDKs as XCFrameworks or strip unused slices with `lipo -remove <arch>` during archive build phases.',
     docs: `${DOCS_BASE}#binaryunused-macho-slices`,
@@ -69,7 +71,7 @@ export const unusedMachOSlicesRule: Rule = {
     return {
       title: `Unused simulator/legacy Mach-O slices (${sortedArches.join(', ')})`,
       description:
-        'Fat Mach-O binaries contain simulator (x86_64/i386) or legacy 32-bit (armv7) slices that cannot run on modern arm64 iOS devices and can trigger App Store rejection.',
+        'Fat Mach-O binaries contain simulator (x86_64/i386/arm64-simulator) or legacy 32-bit (armv7) slices that cannot run on modern arm64 iOS devices and can trigger App Store rejection.',
       evidence: {
         architectures: sortedArches,
         sliceCount: files.length,
@@ -82,103 +84,6 @@ export const unusedMachOSlicesRule: Rule = {
           'Prefer XCFrameworks for third-party vendor SDKs so Xcode automatically selects the arm64 device slice.',
           'For legacy fat frameworks, add a Release Run Script build phase stripping simulator/legacy architectures with `lipo -remove <arch>`.',
           'Verify surviving slices with `lipo -info` or re-run `appsize inspect`.',
-        ],
-      },
-      files,
-      claims,
-    };
-  },
-};
-
-export const unstrippedMachORule: Rule = {
-  meta: {
-    id: 'binary/unstripped-macho',
-    shortName: 'unstripped-macho',
-    pillar: 'Binary',
-    tier: 3,
-    tierPriority: 20,
-    defaultSeverity: 'error',
-    confidence: 'high',
-    scored: true,
-    structural: false,
-    platforms: ['ios'],
-    tags: ['ios', 'macho', 'symbols', 'binary'],
-    title: 'Unstripped Mach-O binaries',
-    summary: 'Local or STAB debug symbols retained in LC_SYMTAB on surviving arm64 slices.',
-    rationale:
-      'Local and debug symbol table entries embedded inside shipped Mach-O binaries bloat download and install size while offering no runtime benefit when crash symbolication uses dSYM archives.',
-    detection:
-      'Inspects LC_SYMTAB nlist/nlist_64 entries on surviving device slices to count N_STAB debug symbols and local N_SECT symbols and estimate strippable symbol/string table bytes.',
-    remediation:
-      'Enable STRIP_INSTALLED_PRODUCT = YES, DEPLOYMENT_POSTPROCESSING = YES, STRIP_STYLE = non-global, and DEBUG_INFORMATION_FORMAT = dwarf-with-dsym in Release builds.',
-    docs: `${DOCS_BASE}#binaryunstripped-macho`,
-  },
-  run(ctx) {
-    if (!ctx.ios) return null;
-
-    const files: FindingFile[] = [];
-    const claims: ByteClaimRequest[] = [];
-    let totalDebugSymbols = 0;
-    let totalLocalSymbols = 0;
-
-    for (const bin of ctx.ios.binaries) {
-      if (ctx.isFileIgnored(bin.path)) continue;
-      if (ctx.ledger.isWholeFileClaimed(bin.path)) continue;
-
-      const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
-      const surviving = bin.architectures.filter((a) => !a.isSimulatorOrLegacy);
-      const inspected = surviving.length > 0 ? surviving : bin.architectures.slice(0, 1);
-
-      let binSavings = 0;
-      let binLocal = 0;
-      let binDebug = 0;
-      for (const arch of inspected) {
-        if (arch.isUnstripped && arch.estimatedStripSavings > 0) {
-          binSavings += arch.estimatedStripSavings;
-          binLocal += arch.localSymbolCount;
-          binDebug += arch.debugSymbolCount;
-        }
-      }
-
-      if (binSavings > 0) {
-        const clampedInstall = Math.min(bin.totalSize, binSavings);
-        const dl = Math.min(bin.compressedSize, Math.round(clampedInstall * ratio));
-        totalLocalSymbols += binLocal;
-        totalDebugSymbols += binDebug;
-        files.push({
-          path: bin.path,
-          downloadBytes: dl,
-          installBytes: clampedInstall,
-          detail: `${binLocal} local, ${binDebug} debug symbols`,
-        });
-        claims.push({
-          filePath: bin.path,
-          region: 'macho:LC_SYMTAB',
-          downloadBytes: dl,
-          installBytes: clampedInstall,
-        });
-      }
-    }
-
-    if (files.length === 0) return null;
-
-    return {
-      title: `${files.length} unstripped Mach-O binar${files.length === 1 ? 'y' : 'ies'} (local/debug symbols in LC_SYMTAB)`,
-      description:
-        'Local or debug symbol table entries are still embedded inside shipped Mach-O binaries instead of being externalized to dSYM archives.',
-      evidence: {
-        binaryCount: files.length,
-        localSymbolCount: totalLocalSymbols,
-        debugSymbolCount: totalDebugSymbols,
-      },
-      fix: {
-        kind: 'build-setting',
-        summary:
-          'Enable `STRIP_INSTALLED_PRODUCT = YES`, `DEPLOYMENT_POSTPROCESSING = YES`, `STRIP_STYLE = non-global`, and `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` in Release builds.',
-        steps: [
-          'Set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` in your Release xcconfig so crash symbols live in dSYMs.',
-          'Set `DEPLOYMENT_POSTPROCESSING = YES`, `STRIP_INSTALLED_PRODUCT = YES`, and `STRIP_STYLE = non-global`.',
-          'For third-party dynamic frameworks, strip local symbols with `strip -x <binary>` after archiving.',
         ],
       },
       files,
@@ -259,6 +164,274 @@ export const embeddedBitcodeRule: Rule = {
         steps: [
           'Set `ENABLE_BITCODE = NO` in your project and target build settings.',
           'For precompiled vendor frameworks containing bitcode, run `xcrun bitcode_strip <framework-binary> -r -o <framework-binary>`.',
+        ],
+      },
+      files,
+      claims,
+    };
+  },
+};
+
+export const flutterUnsplitDebugInfoRule: Rule = {
+  meta: {
+    id: 'binary/flutter-unsplit-debug-info',
+    shortName: 'flutter-unsplit-debug-info',
+    pillar: 'Binary',
+    tier: 3,
+    tierPriority: 12,
+    defaultSeverity: 'warn',
+    confidence: 'high',
+    scored: true,
+    structural: false,
+    platforms: ['ios', 'android'],
+    tags: ['flutter', 'binary', 'debug', 'symbols'],
+    title: 'Flutter AOT binary retains unsplit debug symbols',
+    summary: 'DWARF/symbol data retained in App.framework/App or libapp.so (missing --split-debug-info).',
+    rationale:
+      'Building a Flutter release without `--split-debug-info` leaves DWARF debug tables and symbol info inside `App.framework/App` or `libapp.so`, increasing download and install size without benefiting end users.',
+    detection:
+      'Checks detected Flutter AOT binaries (`App.framework/App` on iOS, `lib/*/libapp.so` on Android) for embedded DWARF `.debug_*` or symbol table sections.',
+    remediation:
+      'Build release artifacts with `flutter build ipa --obfuscate --split-debug-info=build/symbols` or `flutter build appbundle --obfuscate --split-debug-info=build/symbols`.',
+    docs: `${DOCS_BASE}#binaryflutter-unsplit-debug-info`,
+  },
+  run(ctx) {
+    if (!ctx.flutter?.hasUnsplitDebugInfo || ctx.flutter.unsplitDebugBinaries.length === 0) {
+      return null;
+    }
+
+    const fileMap = new Map(ctx.files.map((f) => [f.path, f]));
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+
+    for (const bin of ctx.flutter.unsplitDebugBinaries) {
+      if (ctx.isFileIgnored(bin.path)) continue;
+      if (ctx.ledger.isWholeFileClaimed(bin.path)) continue;
+
+      const entry = fileMap.get(bin.path);
+      const totalInstall = entry?.uncompressedSize ?? bin.debugBytes;
+      const totalDownload = entry?.compressedSize ?? bin.debugBytes;
+      const ratio = totalInstall > 0 ? totalDownload / totalInstall : 1;
+      const clampedInstall = Math.min(totalInstall, bin.debugBytes);
+      const dl = Math.min(totalDownload, Math.round(clampedInstall * ratio));
+      const region = bin.path.toLowerCase().endsWith('.so') ? 'elf:symtab+debug' : 'macho:LC_SYMTAB';
+
+      files.push({
+        path: bin.path,
+        downloadBytes: dl,
+        installBytes: clampedInstall,
+        detail: bin.detail,
+      });
+      claims.push({
+        filePath: bin.path,
+        region,
+        downloadBytes: dl,
+        installBytes: clampedInstall,
+      });
+    }
+
+    if (files.length === 0) return null;
+
+    return {
+      title: `Flutter AOT binary ships unsplit debug symbols (${files.length} binar${files.length === 1 ? 'y' : 'ies'})`,
+      description:
+        'Flutter AOT snapshot binaries (`App.framework/App` or `libapp.so`) contain embedded debug/symbol sections because `--split-debug-info` was not enabled.',
+      evidence: {
+        binaryCount: files.length,
+        totalDebugBytes: ctx.flutter.unsplitDebugInfoBytes,
+      },
+      fix: {
+        kind: 'build-setting',
+        summary:
+          'Pass `--split-debug-info=<dir>` (and optionally `--obfuscate`) to `flutter build` so debug symbols are externalized for crash symbolication.',
+        steps: [
+          'Update your release build command to include `--split-debug-info=build/app/outputs/symbols`.',
+          'Optionally add `--obfuscate` to further shrink Dart symbol names.',
+          'Archive the generated `.symbols` files in CI for `flutter symbolize` crash decoding.',
+        ],
+      },
+      files,
+      claims,
+    };
+  },
+};
+
+export const unstrippedElfRule: Rule = {
+  meta: {
+    id: 'binary/unstripped-elf',
+    shortName: 'unstripped-elf',
+    pillar: 'Binary',
+    tier: 3,
+    tierPriority: 15,
+    defaultSeverity: 'error',
+    confidence: 'high',
+    scored: true,
+    structural: false,
+    platforms: ['android'],
+    tags: ['android', 'elf', 'symbols', 'binary'],
+    title: 'Unstripped native .so ELF libraries',
+    summary: '.symtab or DWARF .debug_* / .zdebug_* sections retained in Android native .so files.',
+    rationale:
+      'Native Android .so libraries containing .symtab or DWARF debug sections bloat both download and install size without affecting runtime execution.',
+    detection:
+      'Parses 32/64-bit ELF section headers across native .so files and measures .symtab, .strtab, and .debug_*/.zdebug_* section sizes.',
+    remediation:
+      'Strip native libraries in release builds with `llvm-strip --strip-unneeded` and avoid keeping debug symbols in `packaging.jniLibs.keepDebugSymbols`.',
+    docs: `${DOCS_BASE}#binaryunstripped-elf`,
+  },
+  run(ctx) {
+    if (!ctx.android) return null;
+
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+    let debugSectionCount = 0;
+
+    for (const lib of ctx.android.nativeLibs) {
+      if (ctx.isFileIgnored(lib.path)) continue;
+      if (ctx.ledger.isWholeFileClaimed(lib.path)) continue;
+      if (ctx.ledger.isRegionClaimed(lib.path, 'elf:symtab+debug')) continue;
+      if (!lib.isUnstripped || lib.reclaimableBytes <= 0) continue;
+
+      const ratio = lib.fileSize > 0 ? lib.compressedSize / lib.fileSize : 1;
+      const dl = Math.min(lib.compressedSize, Math.round(lib.reclaimableBytes * ratio));
+      const details = [
+        lib.hasSymtab ? '.symtab' : '',
+        lib.debugSections.length > 0 ? lib.debugSections.slice(0, 3).join(',') : '',
+      ]
+        .filter(Boolean)
+        .join(' + ');
+
+      debugSectionCount += lib.debugSections.length;
+      files.push({
+        path: lib.path,
+        downloadBytes: dl,
+        installBytes: lib.reclaimableBytes,
+        detail: details || 'unstripped symbols',
+      });
+      claims.push({
+        filePath: lib.path,
+        region: 'elf:symtab+debug',
+        downloadBytes: dl,
+        installBytes: lib.reclaimableBytes,
+      });
+    }
+
+    if (files.length === 0) return null;
+
+    return {
+      title: `${files.length} unstripped native .so ELF librar${files.length === 1 ? 'y' : 'ies'}`,
+      description:
+        'Native Android `.so` libraries contain `.symtab` or DWARF `.debug_*` sections that bloat download and install size without affecting runtime behavior.',
+      evidence: {
+        libraryCount: files.length,
+        debugSectionCount,
+      },
+      fix: {
+        kind: 'build-setting',
+        summary:
+          'Strip native libraries in release builds (remove `packaging.jniLibs.keepDebugSymbols` overrides and run `llvm-strip --strip-unneeded` on prebuilt `.so` files).',
+        steps: [
+          'Check `build.gradle` / `build.gradle.kts` for `packaging.jniLibs.keepDebugSymbols` keeping release `.so` symbols.',
+          'Configure `android.defaultConfig.ndk.debugSymbolLevel = "FULL"` so Google Play receives separate symbol bundles while shipping stripped `.so` binaries.',
+          'Strip any prebuilt vendor `.so` binaries with `llvm-strip --strip-unneeded`.',
+        ],
+      },
+      files,
+      claims,
+    };
+  },
+};
+
+export const unstrippedMachORule: Rule = {
+  meta: {
+    id: 'binary/unstripped-macho',
+    shortName: 'unstripped-macho',
+    pillar: 'Binary',
+    tier: 3,
+    tierPriority: 20,
+    defaultSeverity: 'error',
+    confidence: 'high',
+    scored: true,
+    structural: false,
+    platforms: ['ios'],
+    tags: ['ios', 'macho', 'symbols', 'binary'],
+    title: 'Unstripped Mach-O binaries',
+    summary: 'Local or STAB debug symbols retained in LC_SYMTAB on surviving arm64 slices.',
+    rationale:
+      'Local and debug symbol table entries embedded inside shipped Mach-O binaries bloat download and install size while offering no runtime benefit when crash symbolication uses dSYM archives.',
+    detection:
+      'Inspects LC_SYMTAB nlist/nlist_64 entries on surviving device slices to count N_STAB debug symbols and local N_SECT symbols and estimate strippable symbol/string table bytes.',
+    remediation:
+      'Enable STRIP_INSTALLED_PRODUCT = YES, DEPLOYMENT_POSTPROCESSING = YES, STRIP_STYLE = non-global, and DEBUG_INFORMATION_FORMAT = dwarf-with-dsym in Release builds.',
+    docs: `${DOCS_BASE}#binaryunstripped-macho`,
+  },
+  run(ctx) {
+    if (!ctx.ios) return null;
+
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+    let totalDebugSymbols = 0;
+    let totalLocalSymbols = 0;
+
+    for (const bin of ctx.ios.binaries) {
+      if (ctx.isFileIgnored(bin.path)) continue;
+      if (ctx.ledger.isWholeFileClaimed(bin.path)) continue;
+      if (ctx.ledger.isRegionClaimed(bin.path, 'macho:LC_SYMTAB')) continue;
+
+      const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
+      const surviving = bin.architectures.filter((a) => !a.isSimulatorOrLegacy);
+      const inspected = surviving.length > 0 ? surviving : bin.architectures.slice(0, 1);
+
+      let binSavings = 0;
+      let binLocal = 0;
+      let binDebug = 0;
+      for (const arch of inspected) {
+        if (arch.isUnstripped && arch.estimatedStripSavings > 0) {
+          binSavings += arch.estimatedStripSavings;
+          binLocal += arch.localSymbolCount;
+          binDebug += arch.debugSymbolCount;
+        }
+      }
+
+      if (binSavings > 0) {
+        const clampedInstall = Math.min(bin.totalSize, binSavings);
+        const dl = Math.min(bin.compressedSize, Math.round(clampedInstall * ratio));
+        totalLocalSymbols += binLocal;
+        totalDebugSymbols += binDebug;
+        files.push({
+          path: bin.path,
+          downloadBytes: dl,
+          installBytes: clampedInstall,
+          detail: `${binLocal} local, ${binDebug} debug symbols`,
+        });
+        claims.push({
+          filePath: bin.path,
+          region: 'macho:LC_SYMTAB',
+          downloadBytes: dl,
+          installBytes: clampedInstall,
+        });
+      }
+    }
+
+    if (files.length === 0) return null;
+
+    return {
+      title: `${files.length} unstripped Mach-O binar${files.length === 1 ? 'y' : 'ies'} (local/debug symbols in LC_SYMTAB)`,
+      description:
+        'Local or debug symbol table entries are still embedded inside shipped Mach-O binaries instead of being externalized to dSYM archives.',
+      evidence: {
+        binaryCount: files.length,
+        localSymbolCount: totalLocalSymbols,
+        debugSymbolCount: totalDebugSymbols,
+      },
+      fix: {
+        kind: 'build-setting',
+        summary:
+          'Enable `STRIP_INSTALLED_PRODUCT = YES`, `DEPLOYMENT_POSTPROCESSING = YES`, `STRIP_STYLE = non-global`, and `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` in Release builds.',
+        steps: [
+          'Set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` in your Release xcconfig so crash symbols live in dSYMs.',
+          'Set `DEPLOYMENT_POSTPROCESSING = YES`, `STRIP_INSTALLED_PRODUCT = YES`, and `STRIP_STYLE = non-global`.',
+          'For third-party dynamic frameworks, strip local symbols with `strip -x <binary>` after archiving.',
         ],
       },
       files,
@@ -355,83 +528,160 @@ export const swiftReflectionMetadataRule: Rule = {
   },
 };
 
-export const unstrippedElfRule: Rule = {
+export const elf16KbAlignmentRule: Rule = {
   meta: {
-    id: 'binary/unstripped-elf',
-    shortName: 'unstripped-elf',
+    id: 'binary/elf-16kb-alignment',
+    shortName: 'elf-16kb-alignment',
     pillar: 'Binary',
     tier: 3,
-    tierPriority: 15,
+    tierPriority: 35,
     defaultSeverity: 'error',
     confidence: 'high',
     scored: true,
-    structural: false,
+    structural: true,
     platforms: ['android'],
-    tags: ['android', 'elf', 'symbols', 'binary'],
-    title: 'Unstripped native .so ELF libraries',
-    summary: '.symtab or DWARF .debug_* / .zdebug_* sections retained in Android native .so files.',
+    tags: ['android', 'elf', 'alignment', 'binary', '16kb'],
+    title: 'Native 64-bit .so libraries lack 16 KB ELF page alignment',
+    summary: 'arm64-v8a / x86_64 .so has PT_LOAD p_align < 16384 (Android 15+ requirement).',
     rationale:
-      'Native Android .so libraries containing .symtab or DWARF debug sections bloat both download and install size without affecting runtime execution.',
+      'Android 15+ and Google Play require 64-bit native `.so` libraries (`arm64-v8a`, `x86_64`) to align `PT_LOAD` program segments on 16 KB (16384-byte) boundaries; unaligned libraries fail to load on 16 KB page-size devices.',
     detection:
-      'Parses 32/64-bit ELF section headers across native .so files and measures .symtab, .strtab, and .debug_*/.zdebug_* section sizes.',
+      'Inspects ELF64 program headers (`PT_LOAD`) across `arm64-v8a` and `x86_64` `.so` libraries and flags any binary where `minLoadAlign < 16384` or is not a multiple of 16384.',
     remediation:
-      'Strip native libraries in release builds with `llvm-strip --strip-unneeded` and avoid keeping debug symbols in `packaging.jniLibs.keepDebugSymbols`.',
-    docs: `${DOCS_BASE}#binaryunstripped-elf`,
+      'Upgrade to Android NDK r28+ (default 16 KB alignment) or pass `-Wl,-z,max-page-size=16384` to the linker and upgrade prebuilt third-party SDKs.',
+    docs: `${DOCS_BASE}#binaryelf-16kb-alignment`,
   },
   run(ctx) {
     if (!ctx.android) return null;
 
     const files: FindingFile[] = [];
-    const claims: ByteClaimRequest[] = [];
-    let debugSectionCount = 0;
+    const abis = new Set<string>();
 
     for (const lib of ctx.android.nativeLibs) {
       if (ctx.isFileIgnored(lib.path)) continue;
-      if (ctx.ledger.isWholeFileClaimed(lib.path)) continue;
-      if (!lib.isUnstripped || lib.reclaimableBytes <= 0) continue;
+      if (!ALIGNMENT_64BIT_ABIS.has(lib.abi)) continue;
+      if (lib.is16KbAligned !== false) continue;
 
-      const ratio = lib.fileSize > 0 ? lib.compressedSize / lib.fileSize : 1;
-      const dl = Math.min(lib.compressedSize, Math.round(lib.reclaimableBytes * ratio));
-      const details = [
-        lib.hasSymtab ? '.symtab' : '',
-        lib.debugSections.length > 0 ? lib.debugSections.slice(0, 3).join(',') : '',
-      ]
-        .filter(Boolean)
-        .join(' + ');
-
-      debugSectionCount += lib.debugSections.length;
+      abis.add(lib.abi);
       files.push({
         path: lib.path,
-        downloadBytes: dl,
-        installBytes: lib.reclaimableBytes,
-        detail: details || 'unstripped symbols',
-      });
-      claims.push({
-        filePath: lib.path,
-        region: 'elf:symtab+debug',
-        downloadBytes: dl,
-        installBytes: lib.reclaimableBytes,
+        downloadBytes: lib.compressedSize,
+        installBytes: lib.fileSize,
+        detail: `PT_LOAD p_align=${lib.minLoadAlign ?? 'unknown'} (< 16384)`,
       });
     }
 
     if (files.length === 0) return null;
 
+    const sortedAbis = Array.from(abis).sort();
     return {
-      title: `${files.length} unstripped native .so ELF librar${files.length === 1 ? 'y' : 'ies'}`,
+      title: `${files.length} 64-bit .so librar${files.length === 1 ? 'y lacks' : 'ies lack'} 16 KB ELF PT_LOAD alignment`,
       description:
-        'Native Android `.so` libraries contain `.symtab` or DWARF `.debug_*` sections that bloat download and install size without affecting runtime behavior.',
+        'One or more 64-bit Android native libraries (`arm64-v8a` / `x86_64`) have `PT_LOAD` segments aligned below 16 KB, violating Android 15+ and Google Play 16 KB page-size compatibility requirements.',
       evidence: {
-        libraryCount: files.length,
-        debugSectionCount,
+        unalignedCount: files.length,
+        abis: sortedAbis,
+        requiredAlignBytes: 16384,
       },
       fix: {
         kind: 'build-setting',
         summary:
-          'Strip native libraries in release builds (remove `packaging.jniLibs.keepDebugSymbols` overrides and run `llvm-strip --strip-unneeded` on prebuilt `.so` files).',
+          'Rebuild native libraries with Android NDK r28+ or add `-Wl,-z,max-page-size=16384` linker flags, and update prebuilt third-party `.so` dependencies.',
         steps: [
-          'Check `build.gradle` / `build.gradle.kts` for `packaging.jniLibs.keepDebugSymbols` keeping release `.so` symbols.',
-          'Configure `android.defaultConfig.ndk.debugSymbolLevel = "FULL"` so Google Play receives separate symbol bundles while shipping stripped `.so` binaries.',
-          'Strip any prebuilt vendor `.so` binaries with `llvm-strip --strip-unneeded`.',
+          'Upgrade Android Gradle Plugin (8.5.1+) and Android NDK to r28+ where 16 KB alignment is enabled by default.',
+          'For NDK r27 or custom CMake/ndk-build scripts, pass `-Wl,-z,max-page-size=16384` in linker flags.',
+          'Update any third-party AAR/SDK dependencies shipping unaligned `.so` binaries and verify with `appsize inspect`.',
+        ],
+      },
+      files,
+      claims: [],
+    };
+  },
+};
+
+export const unobfuscatedDexRule: Rule = {
+  meta: {
+    id: 'binary/unobfuscated-dex',
+    shortName: 'unobfuscated-dex',
+    pillar: 'Binary',
+    tier: 4,
+    tierPriority: 30,
+    defaultSeverity: 'warn',
+    confidence: 'medium',
+    scored: true,
+    structural: false,
+    platforms: ['android'],
+    tags: ['android', 'dex', 'r8', 'binary'],
+    title: 'Large DEX bytecode appears unshrunk/unobfuscated (R8 disabled)',
+    summary: 'Large release DEX (>= 2 MB) appears unshrunk/unobfuscated (R8/ProGuard disabled).',
+    rationale:
+      'Shipping release Android DEX files without R8 code shrinking leaves unused library classes, methods, and verbose internal identifiers in the bundle.',
+    detection:
+      'Sums parsed DEX file sizes and inspects class-name obfuscation ratio across `class_defs`; triggers when total DEX size >= 2 MB and `likelyObfuscated === false`.',
+    remediation:
+      'Enable `isMinifyEnabled = true` and `isShrinkResources = true` in your Android release buildType.',
+    docs: `${DOCS_BASE}#binaryunobfuscated-dex`,
+  },
+  run(ctx) {
+    if (!ctx.android || ctx.android.dexFiles.length === 0) return null;
+
+    const eligibleDex = ctx.android.dexFiles.filter(
+      (d) =>
+        !ctx.isFileIgnored(d.path) &&
+        !ctx.ledger.isWholeFileClaimed(d.path) &&
+        d.likelyObfuscated !== undefined &&
+        (d.packages?.length ?? 0) > 0
+    );
+    if (eligibleDex.length === 0) return null;
+
+    const totalUncompressed = eligibleDex.reduce((s, d) => s + d.fileSize, 0);
+    if (totalUncompressed < UNOBFUSCATED_DEX_MIN_BYTES) return null;
+
+    // If any major DEX file is already obfuscated, R8 is enabled (do not false-positive)
+    const anyObfuscated = eligibleDex.some((d) => d.likelyObfuscated === true);
+    if (anyObfuscated) return null;
+
+    const totalClasses = eligibleDex.reduce((s, d) => s + d.classDefsSize, 0);
+    const totalObfuscated = eligibleDex.reduce((s, d) => s + (d.obfuscatedClassCount ?? 0), 0);
+    const avgRatio = totalClasses > 0 ? Number((totalObfuscated / totalClasses).toFixed(4)) : 0;
+
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+    for (const dex of eligibleDex) {
+      const dl = Math.round(dex.compressedSize * 0.25);
+      const inst = Math.round(dex.fileSize * 0.25);
+      files.push({
+        path: dex.path,
+        downloadBytes: dl,
+        installBytes: inst,
+        detail: `${dex.classDefsSize} classes, ${Math.round((dex.obfuscatedClassRatio ?? 0) * 100)}% obfuscated`,
+      });
+      claims.push({
+        filePath: dex.path,
+        region: 'transform:dex-r8-shrink',
+        downloadBytes: dl,
+        installBytes: inst,
+      });
+    }
+
+    return {
+      title: `Large DEX bytecode (${eligibleDex.length} file${eligibleDex.length === 1 ? '' : 's'}) appears unshrunk/unobfuscated`,
+      description:
+        'Release DEX files exceed 2 MB and show almost no short obfuscated class names, indicating R8/ProGuard shrinking may be disabled.',
+      evidence: {
+        dexFileCount: eligibleDex.length,
+        totalDexBytes: totalUncompressed,
+        totalClasses,
+        obfuscatedClassRatio: avgRatio,
+      },
+      fix: {
+        kind: 'build-setting',
+        summary:
+          'Enable R8 code shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`) in your Android release `buildTypes.release` configuration.',
+        steps: [
+          'In `app/build.gradle.kts`, set `isMinifyEnabled = true` and `isShrinkResources = true` under `buildTypes { release { ... } }`.',
+          'Use `getDefaultProguardFile("proguard-android-optimize.txt")` and keep rules only for reflection-accessed models.',
+          'Upload the generated `mapping.txt` to Google Play / crash reporting for stack-trace deobfuscation.',
         ],
       },
       files,
@@ -442,8 +692,11 @@ export const unstrippedElfRule: Rule = {
 
 export const BINARY_RULES: Rule[] = [
   unusedMachOSlicesRule,
-  unstrippedMachORule,
   embeddedBitcodeRule,
-  swiftReflectionMetadataRule,
+  flutterUnsplitDebugInfoRule,
   unstrippedElfRule,
+  unstrippedMachORule,
+  swiftReflectionMetadataRule,
+  elf16KbAlignmentRule,
+  unobfuscatedDexRule,
 ];

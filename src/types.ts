@@ -819,6 +819,55 @@ export interface RenamedFileDiffEntry {
   uncompressedSize: number;
 }
 
+export interface AssetsCarDiffEntry {
+  catalogPath: string;
+  name: string;
+  scale?: number;
+  idiom?: string;
+  appearance?: string;
+  status: 'added' | 'removed' | 'grown' | 'shrunk';
+  baseBytes: number;
+  headBytes: number;
+  deltaBytes: number;
+  detail?: string;
+}
+
+export interface FrameworkDiffEntry {
+  name: string;
+  path: string;
+  status: 'added' | 'removed' | 'grown' | 'shrunk';
+  baseDownload: number;
+  headDownload: number;
+  downloadDelta: number;
+  baseInstall: number;
+  headInstall: number;
+  installDelta: number;
+}
+
+export interface DexPackageDiffEntry {
+  packageName: string;
+  status: 'added' | 'removed' | 'grown' | 'shrunk';
+  baseBytes: number;
+  headBytes: number;
+  deltaBytes: number;
+  baseMethodCount: number;
+  headMethodCount: number;
+  methodCountDelta: number;
+}
+
+export interface AbiDiffEntry {
+  abi: string;
+  status: 'added' | 'removed' | 'grown' | 'shrunk';
+  baseDownload: number;
+  headDownload: number;
+  downloadDelta: number;
+  baseInstall: number;
+  headInstall: number;
+  installDelta: number;
+  baseLibCount: number;
+  headLibCount: number;
+}
+
 export interface DiffBundleSummary {
   fileName: string;
   inputPath: string;
@@ -856,6 +905,11 @@ export interface BundleDiff extends JsonEnvelope {
   grownFiles: FileDiffEntry[];
   shrunkFiles: FileDiffEntry[];
   renamedFiles: RenamedFileDiffEntry[];
+  assetsCarDiff: AssetsCarDiffEntry[];
+  frameworkDiff: FrameworkDiffEntry[];
+  extensionDiff: FrameworkDiffEntry[];
+  dexPackageDiff: DexPackageDiffEntry[];
+  abiDiff: AbiDiffEntry[];
   newFindings: Finding[];
   resolvedFindings: Finding[];
   headAnalysis: BundleAnalysis;

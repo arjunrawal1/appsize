@@ -15,7 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== appsize M1 Smoke Test Suite ==="
+echo "=== appsize Smoke Test Suite ==="
 
 # 1. Generate synthetic iOS (.ipa) and Android (.apk) fixtures via Node (zero external deps)
 node - "$TMP_DIR" <<'NODE_EOF'
@@ -176,10 +176,12 @@ const plistXml = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>`);
 
 const cleanArm64 = buildThinMachO64({ cpu: 'arm64', bodySize: 120000, unstripped: false });
+const renamedPayload = prngBuf(45000, 77);
 fs.writeFileSync(path.join(tmpDir, 'clean.ipa'), buildZip([
   { path: 'Payload/SmokeApp.app/Info.plist', data: plistXml },
   { path: 'Payload/SmokeApp.app/SmokeApp', data: cleanArm64 },
   { path: 'Payload/SmokeApp.app/en.lproj/Localizable.strings', data: Buffer.from('"hi"="hi";') },
+  { path: 'Payload/SmokeApp.app/assets/chunk-old.bin', data: renamedPayload, compress: false },
 ]));
 
 const bloatedArm64 = buildThinMachO64({ cpu: 'arm64', bodySize: 650000, unstripped: true, swiftMeta: 580000 });
@@ -192,6 +194,7 @@ fs.writeFileSync(path.join(tmpDir, 'bloated.ipa'), buildZip([
   { path: 'Payload/SmokeApp.app/PlugIns/Widget.appex/hero.png', data: sharedImg, compress: false },
   { path: 'Payload/SmokeApp.app/sound.wav', data: prngBuf(70000, 22), compress: false },
   { path: 'Payload/SmokeApp.app/app.js.map', data: prngBuf(32000, 33) },
+  { path: 'Payload/SmokeApp.app/assets/chunk-new.bin', data: renamedPayload, compress: false },
 ]));
 NODE_EOF
 
@@ -207,12 +210,21 @@ node "$CLI" inspect "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/run1.json"
 node "$CLI" "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/run2.json"
 node "$CLI" inspect "${TMP_DIR}/clean.ipa" --json > "${TMP_DIR}/clean.json"
 
-# 4. Diff JSON + Markdown + comment-id + determinism
-echo "[3/9] Checking diff --json, --markdown --comment-id, and determinism..."
-node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/diff1.json"
+# 4. Diff JSON + Markdown + comment-id + HTML treemap + determinism
+echo "[3/9] Checking diff --json, --markdown --comment-id, --html, init-ci, and determinism..."
+node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --json --html "${TMP_DIR}/diff.html" > "${TMP_DIR}/diff1.json"
 node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/diff2.json"
+node "$CLI" inspect "${TMP_DIR}/bloated.ipa" --html "${TMP_DIR}/inspect.html" --quiet > /dev/null
 MD_OUT="$(node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --markdown --comment-id ios)"
 echo "$MD_OUT" | grep -q "<!-- appsize-pr-comment:ios -->"
+echo "$MD_OUT" | grep -q "Renamed / Moved Files"
+
+INIT_DIR="${TMP_DIR}/init-ci-check"
+mkdir -p "$INIT_DIR"
+(cd "$INIT_DIR" && node "$CLI" init-ci --platform both --baseline artifact > /dev/null)
+grep -q "comment-id: ios" "${INIT_DIR}/.github/workflows/appsize.yml"
+grep -q "comment-id: android" "${INIT_DIR}/.github/workflows/appsize.yml"
+grep -q "save-baseline-artifact: true" "${INIT_DIR}/.github/workflows/appsize.yml"
 
 # 5. Subcommands: why & rules (including config mutations)
 echo "[4/9] Checking why and rules subcommands..."
@@ -418,7 +430,7 @@ run1.elapsedMilliseconds = 0;
 run2.elapsedMilliseconds = 0;
 assert(JSON.stringify(run1) === JSON.stringify(run2), 'inspect --json must be byte-for-byte deterministic');
 
-// Determinism check for diff
+// Determinism check for diff + SHA-256 rename pairing
 const diff1 = JSON.parse(fs.readFileSync(path.join(tmpDir, 'diff1.json'), 'utf8'));
 const diff2 = JSON.parse(fs.readFileSync(path.join(tmpDir, 'diff2.json'), 'utf8'));
 diff1.elapsedMilliseconds = 0;
@@ -426,6 +438,18 @@ diff2.elapsedMilliseconds = 0;
 diff1.headAnalysis.elapsedMilliseconds = 0;
 diff2.headAnalysis.elapsedMilliseconds = 0;
 assert(JSON.stringify(diff1) === JSON.stringify(diff2), 'diff --json must be byte-for-byte deterministic');
+assert(diff1.renamedFiles.length === 1 && diff1.renamedFiles[0].fromPath === 'assets/chunk-old.bin' && diff1.renamedFiles[0].toPath === 'assets/chunk-new.bin', 'diff must pair renamed files via SHA-256');
+
+// Verify all 32 rules across 5 pillars are registered
+const rulesList = JSON.parse(fs.readFileSync(path.join(tmpDir, 'rules-list.json'), 'utf8'));
+assert(rulesList.rules.length === 32, `expected 32 registered rules, got ${rulesList.rules.length}`);
+
+// Verify zero external URLs and virtual sub-nodes in inspect & diff HTML treemaps
+for (const htmlName of ['inspect.html', 'diff.html']) {
+  const html = fs.readFileSync(path.join(tmpDir, htmlName), 'utf8');
+  assert(!/https?:\/\//i.test(html), `${htmlName} must not contain external URLs`);
+  assert(html.includes('SmokeApp/__TEXT / Swift Metadata'), `${htmlName} must include Mach-O virtual sub-nodes`);
+}
 
 // Byte-ledger non-double-counting invariant
 const netSum = run1.audit.findings.reduce((s, f) => s + f.netReclaimableDownloadBytes, 0);

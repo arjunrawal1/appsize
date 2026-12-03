@@ -140,6 +140,108 @@
         "uncompressedSize": { "type": "number", "minimum": 0 }
       }
     },
+    "assetsCarDiffEntry": {
+      "type": "object",
+      "required": [
+        "catalogPath",
+        "name",
+        "status",
+        "baseBytes",
+        "headBytes",
+        "deltaBytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "catalogPath": { "type": "string" },
+        "name": { "type": "string" },
+        "scale": { "type": "number" },
+        "idiom": { "type": "string" },
+        "appearance": { "type": "string" },
+        "status": { "type": "string", "enum": ["added", "removed", "grown", "shrunk"] },
+        "baseBytes": { "type": "number", "minimum": 0 },
+        "headBytes": { "type": "number", "minimum": 0 },
+        "deltaBytes": { "type": "number" },
+        "detail": { "type": "string" }
+      }
+    },
+    "frameworkDiffEntry": {
+      "type": "object",
+      "required": [
+        "name",
+        "path",
+        "status",
+        "baseDownload",
+        "headDownload",
+        "downloadDelta",
+        "baseInstall",
+        "headInstall",
+        "installDelta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "status": { "type": "string", "enum": ["added", "removed", "grown", "shrunk"] },
+        "baseDownload": { "type": "number", "minimum": 0 },
+        "headDownload": { "type": "number", "minimum": 0 },
+        "downloadDelta": { "type": "number" },
+        "baseInstall": { "type": "number", "minimum": 0 },
+        "headInstall": { "type": "number", "minimum": 0 },
+        "installDelta": { "type": "number" }
+      }
+    },
+    "dexPackageDiffEntry": {
+      "type": "object",
+      "required": [
+        "packageName",
+        "status",
+        "baseBytes",
+        "headBytes",
+        "deltaBytes",
+        "baseMethodCount",
+        "headMethodCount",
+        "methodCountDelta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "packageName": { "type": "string" },
+        "status": { "type": "string", "enum": ["added", "removed", "grown", "shrunk"] },
+        "baseBytes": { "type": "number", "minimum": 0 },
+        "headBytes": { "type": "number", "minimum": 0 },
+        "deltaBytes": { "type": "number" },
+        "baseMethodCount": { "type": "integer", "minimum": 0 },
+        "headMethodCount": { "type": "integer", "minimum": 0 },
+        "methodCountDelta": { "type": "integer" }
+      }
+    },
+    "abiDiffEntry": {
+      "type": "object",
+      "required": [
+        "abi",
+        "status",
+        "baseDownload",
+        "headDownload",
+        "downloadDelta",
+        "baseInstall",
+        "headInstall",
+        "installDelta",
+        "baseLibCount",
+        "headLibCount"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "abi": { "type": "string" },
+        "status": { "type": "string", "enum": ["added", "removed", "grown", "shrunk"] },
+        "baseDownload": { "type": "number", "minimum": 0 },
+        "headDownload": { "type": "number", "minimum": 0 },
+        "downloadDelta": { "type": "number" },
+        "baseInstall": { "type": "number", "minimum": 0 },
+        "headInstall": { "type": "number", "minimum": 0 },
+        "installDelta": { "type": "number" },
+        "baseLibCount": { "type": "integer", "minimum": 0 },
+        "headLibCount": { "type": "integer", "minimum": 0 }
+      }
+    },
     "budgetEvaluation": {
       "type": "object",
       "required": ["passed", "violations"],
@@ -219,6 +321,11 @@
     "grownFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
     "shrunkFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
     "renamedFiles": { "type": "array", "items": { "$ref": "#/$defs/renamedFileDiffEntry" } },
+    "assetsCarDiff": { "type": "array", "items": { "$ref": "#/$defs/assetsCarDiffEntry" } },
+    "frameworkDiff": { "type": "array", "items": { "$ref": "#/$defs/frameworkDiffEntry" } },
+    "extensionDiff": { "type": "array", "items": { "$ref": "#/$defs/frameworkDiffEntry" } },
+    "dexPackageDiff": { "type": "array", "items": { "$ref": "#/$defs/dexPackageDiffEntry" } },
+    "abiDiff": { "type": "array", "items": { "$ref": "#/$defs/abiDiffEntry" } },
     "newFindings": { "type": "array" },
     "resolvedFindings": { "type": "array" },
     "headAnalysis": { "type": "object" },
@@ -238,6 +345,11 @@
       "grownFiles",
       "shrunkFiles",
       "renamedFiles",
+      "assetsCarDiff",
+      "frameworkDiff",
+      "extensionDiff",
+      "dexPackageDiff",
+      "abiDiff",
       "newFindings",
       "resolvedFindings",
       "headAnalysis",

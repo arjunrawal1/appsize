@@ -25,6 +25,10 @@ export interface BundleReader {
   close(): void;
 }
 
+const EXACT_DEFLATE_LIMIT_BYTES = 4 * 1024 * 1024; // 4 MB
+const SAMPLE_WINDOW_BYTES = 256 * 1024; // 256 KB per window (start + middle + end)
+const STREAM_HASH_CHUNK_BYTES = 1024 * 1024; // 1 MB chunks for streaming SHA-256
+
 class ZipBundleReader implements BundleReader {
   public readonly kind = 'zip' as const;
   public readonly sourcePath: string;
@@ -71,8 +75,7 @@ class ZipBundleReader implements BundleReader {
   public hashEntry(entryPath: string): string {
     const cached = this.hashCache.get(entryPath);
     if (cached) return cached;
-    const data = this.readBuffer(entryPath);
-    const digest = crypto.createHash('sha256').update(data).digest('hex');
+    const digest = this.zip.hashEntry(entryPath);
     this.hashCache.set(entryPath, digest);
     return digest;
   }
@@ -105,29 +108,81 @@ const ALREADY_COMPRESSED_EXTS = new Set([
   '.woff2',
 ]);
 
-function estimateDeflateSize(filePath: string, fileSize: number): number {
+/**
+ * Estimates deflated download size for directory-based bundles (.xcarchive / .app):
+ * - Skips already-compressed media extensions.
+ * - Uses exact deflateRawSync up to 4 MB.
+ * - Uses multi-window sampled deflate (start + middle + end 256 KB windows) above 4 MB
+ *   to keep wall-clock latency and peak RSS tightly bounded.
+ */
+export function estimateDirectoryDeflateSize(filePath: string, fileSize: number): number {
   if (fileSize === 0) return 0;
   const ext = path.extname(filePath).toLowerCase();
   if (ALREADY_COMPRESSED_EXTS.has(ext)) {
     return fileSize;
   }
-  // Exact deflate for files up to 8 MB; sample-based estimate for huge files to stay fast.
-  if (fileSize <= 8 * 1024 * 1024) {
+  if (fileSize <= EXACT_DEFLATE_LIMIT_BYTES) {
     const data = fs.readFileSync(filePath);
     const deflated = zlib.deflateRawSync(data, { level: 6 });
     return Math.min(deflated.length, fileSize);
   }
-  const sampleSize = 512 * 1024;
+
   const fd = fs.openSync(filePath, 'r');
   try {
-    const sample = Buffer.allocUnsafe(sampleSize);
-    const bytesRead = fs.readSync(fd, sample, 0, sampleSize, 0);
-    const deflated = zlib.deflateRawSync(sample.subarray(0, bytesRead), { level: 6 });
-    const ratio = Math.min(1, deflated.length / Math.max(1, bytesRead));
+    const offsets = [
+      0,
+      Math.max(0, Math.floor((fileSize - SAMPLE_WINDOW_BYTES) / 2)),
+      Math.max(0, fileSize - SAMPLE_WINDOW_BYTES),
+    ];
+    const windowBuf = Buffer.allocUnsafe(SAMPLE_WINDOW_BYTES);
+    let totalRaw = 0;
+    let totalDeflated = 0;
+
+    for (const off of offsets) {
+      const toRead = Math.min(SAMPLE_WINDOW_BYTES, fileSize - off);
+      if (toRead <= 0) continue;
+      let readSoFar = 0;
+      while (readSoFar < toRead) {
+        const n = fs.readSync(fd, windowBuf, readSoFar, toRead - readSoFar, off + readSoFar);
+        if (n <= 0) break;
+        readSoFar += n;
+      }
+      if (readSoFar > 0) {
+        const deflated = zlib.deflateRawSync(windowBuf.subarray(0, readSoFar), { level: 6 });
+        totalRaw += readSoFar;
+        totalDeflated += Math.min(deflated.length, readSoFar);
+      }
+    }
+
+    const ratio = totalRaw > 0 ? Math.min(1, totalDeflated / totalRaw) : 1;
     return Math.round(fileSize * ratio);
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function streamHashFile(absPath: string, fileSize: number): string {
+  const hash = crypto.createHash('sha256');
+  if (fileSize === 0) {
+    return hash.digest('hex');
+  }
+  if (fileSize <= STREAM_HASH_CHUNK_BYTES) {
+    return hash.update(fs.readFileSync(absPath)).digest('hex');
+  }
+  const fd = fs.openSync(absPath, 'r');
+  const chunk = Buffer.allocUnsafe(STREAM_HASH_CHUNK_BYTES);
+  try {
+    let offset = 0;
+    while (offset < fileSize) {
+      const n = fs.readSync(fd, chunk, 0, Math.min(STREAM_HASH_CHUNK_BYTES, fileSize - offset), offset);
+      if (n <= 0) break;
+      hash.update(n === chunk.length ? chunk : chunk.subarray(0, n));
+      offset += n;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 class DirectoryBundleReader implements BundleReader {
@@ -153,7 +208,7 @@ class DirectoryBundleReader implements BundleReader {
           walk(abs, rel);
         } else if (dirent.isFile()) {
           const stat = fs.statSync(abs);
-          const compressed = estimateDeflateSize(abs, stat.size);
+          const compressed = estimateDirectoryDeflateSize(abs, stat.size);
           totalSize += stat.size;
           const entry: BundleEntry = {
             path: rel,
@@ -210,8 +265,12 @@ class DirectoryBundleReader implements BundleReader {
   public hashEntry(entryPath: string): string {
     const cached = this.hashCache.get(entryPath);
     if (cached) return cached;
-    const data = this.readBuffer(entryPath);
-    const digest = crypto.createHash('sha256').update(data).digest('hex');
+    const abs = this.absPathMap.get(entryPath);
+    if (!abs) {
+      throw new Error(`Bundle entry not found: ${entryPath}`);
+    }
+    const entry = this.byPath.get(entryPath)!;
+    const digest = streamHashFile(abs, entry.uncompressedSize);
     this.hashCache.set(entryPath, digest);
     return digest;
   }

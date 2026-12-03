@@ -2,6 +2,7 @@ import { RuleRegistry } from '../registry.js';
 import type { Rule } from '../types.js';
 import { ASSETS_RULES } from './assets.js';
 import { BINARY_RULES } from './binary.js';
+import { DEPENDENCIES_RULES } from './dependencies.js';
 import { DUPLICATION_RULES } from './duplication.js';
 import { PACKAGING_RULES } from './packaging.js';
 
@@ -9,6 +10,7 @@ export const BUILTIN_RULES: Rule[] = [
   ...BINARY_RULES,
   ...ASSETS_RULES,
   ...PACKAGING_RULES,
+  ...DEPENDENCIES_RULES,
   ...DUPLICATION_RULES,
 ];
 
@@ -22,4 +24,10 @@ export function createDefaultRegistry(): RuleRegistry {
 
 export const DEFAULT_REGISTRY = createDefaultRegistry();
 
-export { ASSETS_RULES, BINARY_RULES, DUPLICATION_RULES, PACKAGING_RULES };
+export {
+  ASSETS_RULES,
+  BINARY_RULES,
+  DEPENDENCIES_RULES,
+  DUPLICATION_RULES,
+  PACKAGING_RULES,
+};

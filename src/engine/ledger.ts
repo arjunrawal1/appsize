@@ -103,8 +103,9 @@ export class ByteOwnershipLedger {
         continue;
       }
 
-      const regionKey = req.region ?? (tier === 1 ? '__whole_file__' : `tier${tier}:${ruleId}`);
-      if (tier === 2 || tier === 3) {
+      const isWholeFileClaim = tier === 1 && (!req.region || req.region === '__whole_file__');
+      const regionKey = req.region ?? (isWholeFileClaim ? '__whole_file__' : `tier${tier}:${ruleId}`);
+      if (!isWholeFileClaim && (tier === 1 || tier === 2 || tier === 3)) {
         if (state.claimedRegions.has(regionKey)) {
           continue;
         }
@@ -113,13 +114,17 @@ export class ByteOwnershipLedger {
       const bundleRemDl = Math.max(0, this.bundleDownloadCap - this.totalNetDownload);
       const bundleRemIn = Math.max(0, this.bundleInstallCap - this.totalNetInstall);
 
-      const fileAvailDl = tier === 1 ? state.remainingDownload : Math.min(reqDl, state.remainingDownload);
-      const fileAvailIn = tier === 1 ? state.remainingInstall : Math.min(reqIn, state.remainingInstall);
+      const fileAvailDl = isWholeFileClaim
+        ? state.remainingDownload
+        : Math.min(reqDl, state.remainingDownload);
+      const fileAvailIn = isWholeFileClaim
+        ? state.remainingInstall
+        : Math.min(reqIn, state.remainingInstall);
 
       const creditDl = Math.min(fileAvailDl, bundleRemDl);
       const creditIn = Math.min(fileAvailIn, bundleRemIn);
 
-      if (tier === 1) {
+      if (isWholeFileClaim) {
         state.wholeFileClaimed = true;
         state.claimedByRule = ruleId;
         state.remainingDownload = 0;

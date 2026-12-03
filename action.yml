@@ -1,5 +1,5 @@
 name: 'appsize — Mobile Bundle Size Diff'
-description: 'Analyze and diff iOS (.ipa/.xcarchive/.app) and Android (.aab/.apk) bundle sizes, post a sticky PR comment, upload an HTML treemap, and enforce size budgets.'
+description: 'Analyze and diff iOS (.ipa/.xcarchive/.app) and Android (.aab/.apk) bundle sizes, post sticky PR comments, upload zero-CDN HTML treemaps, and enforce size budgets.'
 author: 'Arjun Rawal'
 branding:
   icon: 'bar-chart-2'
@@ -7,17 +7,50 @@ branding:
 
 inputs:
   base:
-    description: 'Path to base bundle (.ipa, .xcarchive, .app, .aab, .apk) or saved appsize JSON snapshot'
-    required: true
+    description: 'Path to base bundle (.ipa, .xcarchive, .app, .aab, .apk) or saved appsize JSON snapshot (used with baseline-strategy: file)'
+    required: false
+    default: ''
   head:
     description: 'Path to head bundle (.ipa, .xcarchive, .app, .aab, .apk) or saved appsize JSON snapshot'
     required: true
+  baseline-strategy:
+    description: 'How to resolve the baseline snapshot: file | artifact | cache'
+    required: false
+    default: 'file'
+  baseline-artifact-name:
+    description: 'Artifact or cache prefix name used when baseline-strategy is artifact or cache, or when save-baseline-artifact is true'
+    required: false
+    default: 'appsize-baseline'
+  save-baseline-artifact:
+    description: 'Set true on default-branch push runs to inspect head and save/upload the baseline JSON snapshot'
+    required: false
+    default: 'false'
+  config:
+    description: 'Optional path to appsize.config.json / .jsonc / .appsizerc.json'
+    required: false
+    default: ''
   max-increase:
     description: 'Maximum allowed download size increase (e.g. 500KB, 2MB, 5%)'
     required: false
     default: ''
+  max-install-increase:
+    description: 'Maximum allowed install size increase (e.g. 1.5MB, 5%)'
+    required: false
+    default: ''
   max-size:
     description: 'Maximum allowed head download size (e.g. 50MB)'
+    required: false
+    default: ''
+  max-install-size:
+    description: 'Maximum allowed head install size (e.g. 110MB)'
+    required: false
+    default: ''
+  min-score:
+    description: 'Minimum required Size Health Score (0-100)'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Minimum active finding severity that fails the step (error | warning | none)'
     required: false
     default: ''
   top:
@@ -28,8 +61,12 @@ inputs:
     description: 'Post or update a sticky PR comment with the Markdown diff report'
     required: false
     default: 'true'
+  comment-id:
+    description: 'Optional sticky comment tag (e.g. ios, android) to maintain separate comments per platform in monorepos'
+    required: false
+    default: ''
   html-report:
-    description: 'Optional output path for the interactive HTML diff treemap'
+    description: 'Optional output path for the interactive zero-CDN HTML treemap'
     required: false
     default: ''
   upload-html-artifact:
@@ -41,20 +78,23 @@ inputs:
     required: false
     default: 'appsize-treemap'
   github-token:
-    description: 'GitHub token for posting sticky PR comments'
+    description: 'GitHub token for downloading baseline artifacts and posting sticky PR comments'
     required: false
     default: ${{ github.token }}
 
 outputs:
   exit-code:
-    description: 'Exit code from appsize diff (0 = within budget, 1 = budget breached)'
-    value: ${{ steps.run-diff.outputs.exit_code }}
+    description: 'Exit code from appsize (0 = within budget, 1 = budget/gate breached)'
+    value: ${{ steps.run-appsize.outputs.exit_code }}
   markdown-path:
     description: 'Path to the generated Markdown report file'
-    value: ${{ steps.run-diff.outputs.markdown_path }}
+    value: ${{ steps.run-appsize.outputs.markdown_path }}
   html-path:
     description: 'Path to the generated HTML treemap (if html-report was set)'
-    value: ${{ steps.run-diff.outputs.html_path }}
+    value: ${{ steps.run-appsize.outputs.html_path }}
+  baseline-path:
+    description: 'Path to the baseline JSON snapshot (saved or resolved)'
+    value: ${{ steps.run-appsize.outputs.baseline_path }}
 
 runs:
   using: 'composite'
@@ -73,40 +113,206 @@ runs:
           npm run build
         fi
 
-    - name: Run appsize diff
-      id: run-diff
+    - name: Restore baseline from cache
+      id: restore-cache
+      if: ${{ inputs.save-baseline-artifact != 'true' && inputs.baseline-strategy == 'cache' && inputs.base == '' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/appsize-baseline.json
+        key: ${{ inputs.baseline-artifact-name }}-${{ github.base_ref || github.ref_name }}-
+        restore-keys: |
+          ${{ inputs.baseline-artifact-name }}-${{ github.base_ref || github.ref_name }}-
+          ${{ inputs.baseline-artifact-name }}-
+
+    - name: Download baseline from latest workflow artifact
+      id: download-artifact
+      if: ${{ inputs.save-baseline-artifact != 'true' && inputs.baseline-strategy == 'artifact' && inputs.base == '' }}
+      uses: actions/github-script@v7
+      env:
+        BASELINE_ARTIFACT_NAME: ${{ inputs.baseline-artifact-name }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { execFileSync } = require('node:child_process');
+
+          const name = process.env.BASELINE_ARTIFACT_NAME;
+          const outDir = path.join(process.env.RUNNER_TEMP_DIR, 'appsize-baseline-dl');
+          const targetJson = path.join(process.env.RUNNER_TEMP_DIR, 'appsize-baseline.json');
+
+          try {
+            const { data } = await github.rest.actions.listArtifactsForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name,
+              per_page: 20,
+            });
+            const valid = (data.artifacts || []).filter((a) => !a.expired);
+            if (valid.length === 0) {
+              core.notice(`No prior "${name}" baseline artifact found; running inspect-only fallback.`);
+              core.setOutput('path', '');
+              return;
+            }
+            const latest = valid[0];
+            const dl = await github.rest.actions.downloadArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: latest.id,
+              archive_format: 'zip',
+            });
+            fs.mkdirSync(outDir, { recursive: true });
+            const zipPath = path.join(outDir, 'baseline.zip');
+            fs.writeFileSync(zipPath, Buffer.from(dl.data));
+            execFileSync('unzip', ['-o', zipPath, '-d', outDir]);
+            const jsonFile = fs.readdirSync(outDir).find((f) => f.endsWith('.json'));
+            if (!jsonFile) {
+              core.warning(`Baseline artifact "${name}" did not contain a .json snapshot.`);
+              core.setOutput('path', '');
+              return;
+            }
+            fs.copyFileSync(path.join(outDir, jsonFile), targetJson);
+            core.setOutput('path', targetJson);
+          } catch (err) {
+            core.warning(`Could not download baseline artifact "${name}": ${err.message}`);
+            core.setOutput('path', '');
+          }
+
+    - name: Run appsize
+      id: run-appsize
       shell: bash
       env:
         APPSIZE_BASE: ${{ inputs.base }}
         APPSIZE_HEAD: ${{ inputs.head }}
+        APPSIZE_STRATEGY: ${{ inputs.baseline-strategy }}
+        APPSIZE_SAVE_BASELINE: ${{ inputs.save-baseline-artifact }}
+        APPSIZE_DOWNLOADED_BASE: ${{ steps.download-artifact.outputs.path }}
+        APPSIZE_CACHE_HIT: ${{ steps.restore-cache.outputs.cache-hit }}
+        APPSIZE_CONFIG: ${{ inputs.config }}
         APPSIZE_MAX_INCREASE: ${{ inputs.max-increase }}
+        APPSIZE_MAX_INSTALL_INCREASE: ${{ inputs.max-install-increase }}
         APPSIZE_MAX_SIZE: ${{ inputs.max-size }}
+        APPSIZE_MAX_INSTALL_SIZE: ${{ inputs.max-install-size }}
+        APPSIZE_MIN_SCORE: ${{ inputs.min-score }}
+        APPSIZE_FAIL_ON: ${{ inputs.fail-on }}
         APPSIZE_TOP: ${{ inputs.top }}
+        APPSIZE_COMMENT_ID: ${{ inputs.comment-id }}
         APPSIZE_HTML: ${{ inputs.html-report }}
       run: |
+        CLI="${{ github.action_path }}/dist/cli.js"
         MD_FILE="${RUNNER_TEMP}/appsize-comment.md"
-        ARGS=(diff "$APPSIZE_BASE" "$APPSIZE_HEAD" --markdown --top "$APPSIZE_TOP")
+        BASELINE_FILE="${RUNNER_TEMP}/appsize-baseline.json"
 
-        if [ -n "$APPSIZE_MAX_INCREASE" ]; then
-          ARGS+=(--max-increase "$APPSIZE_MAX_INCREASE")
+        COMMON_ARGS=()
+        if [ -n "$APPSIZE_CONFIG" ]; then
+          COMMON_ARGS+=(--config "$APPSIZE_CONFIG")
         fi
         if [ -n "$APPSIZE_MAX_SIZE" ]; then
-          ARGS+=(--max-size "$APPSIZE_MAX_SIZE")
+          COMMON_ARGS+=(--max-size "$APPSIZE_MAX_SIZE")
+        fi
+        if [ -n "$APPSIZE_MAX_INSTALL_SIZE" ]; then
+          COMMON_ARGS+=(--max-install-size "$APPSIZE_MAX_INSTALL_SIZE")
+        fi
+        if [ -n "$APPSIZE_MIN_SCORE" ]; then
+          COMMON_ARGS+=(--min-score "$APPSIZE_MIN_SCORE")
+        fi
+        if [ -n "$APPSIZE_FAIL_ON" ]; then
+          COMMON_ARGS+=(--fail-on "$APPSIZE_FAIL_ON")
         fi
         if [ -n "$APPSIZE_HTML" ]; then
-          ARGS+=(--html "$APPSIZE_HTML")
+          COMMON_ARGS+=(--html "$APPSIZE_HTML")
         fi
 
-        set +e
-        node "${{ github.action_path }}/dist/cli.js" "${ARGS[@]}" > "$MD_FILE"
-        EXIT_CODE=$?
-        set -e
+        if [ "$APPSIZE_SAVE_BASELINE" = "true" ]; then
+          ARGS=(inspect "$APPSIZE_HEAD" --json-out "$BASELINE_FILE" --top "$APPSIZE_TOP" --no-color "${COMMON_ARGS[@]}")
+          set +e
+          node "$CLI" "${ARGS[@]}" > "$MD_FILE"
+          EXIT_CODE=$?
+          set -e
+          {
+            echo "## appsize Baseline Snapshot"
+            echo ""
+            echo '```text'
+            cat "$MD_FILE"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+          echo "markdown_path=${MD_FILE}" >> "$GITHUB_OUTPUT"
+          echo "html_path=${APPSIZE_HTML}" >> "$GITHUB_OUTPUT"
+          echo "baseline_path=${BASELINE_FILE}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        RESOLVED_BASE="$APPSIZE_BASE"
+        if [ -z "$RESOLVED_BASE" ]; then
+          if [ "$APPSIZE_STRATEGY" = "artifact" ] && [ -n "$APPSIZE_DOWNLOADED_BASE" ] && [ -f "$APPSIZE_DOWNLOADED_BASE" ]; then
+            RESOLVED_BASE="$APPSIZE_DOWNLOADED_BASE"
+          elif [ "$APPSIZE_STRATEGY" = "cache" ] && [ -f "$BASELINE_FILE" ]; then
+            RESOLVED_BASE="$BASELINE_FILE"
+          fi
+        fi
+
+        if [ -n "$RESOLVED_BASE" ] && [ -e "$RESOLVED_BASE" ]; then
+          ARGS=(diff "$RESOLVED_BASE" "$APPSIZE_HEAD" --markdown --top "$APPSIZE_TOP" "${COMMON_ARGS[@]}")
+          if [ -n "$APPSIZE_MAX_INCREASE" ]; then
+            ARGS+=(--max-increase "$APPSIZE_MAX_INCREASE")
+          fi
+          if [ -n "$APPSIZE_MAX_INSTALL_INCREASE" ]; then
+            ARGS+=(--max-install-increase "$APPSIZE_MAX_INSTALL_INCREASE")
+          fi
+          if [ -n "$APPSIZE_COMMENT_ID" ]; then
+            ARGS+=(--comment-id "$APPSIZE_COMMENT_ID")
+          fi
+
+          set +e
+          node "$CLI" "${ARGS[@]}" > "$MD_FILE"
+          EXIT_CODE=$?
+          set -e
+        else
+          # First-run fallback when no baseline snapshot exists yet
+          MARKER="<!-- appsize-pr-comment -->"
+          if [ -n "$APPSIZE_COMMENT_ID" ]; then
+            MARKER="<!-- appsize-pr-comment:${APPSIZE_COMMENT_ID} -->"
+          fi
+          ARGS=(inspect "$APPSIZE_HEAD" --top "$APPSIZE_TOP" --no-color "${COMMON_ARGS[@]}")
+          set +e
+          INSPECT_OUT="$(node "$CLI" "${ARGS[@]}")"
+          EXIT_CODE=$?
+          set -e
+          {
+            echo "$MARKER"
+            echo "## appsize Report (No Baseline Yet)"
+            echo ""
+            echo "> No baseline snapshot was found for strategy \`${APPSIZE_STRATEGY}\`. Once \`save-baseline-artifact: true\` runs on your default branch, PRs will automatically show full size diffs."
+            echo ""
+            echo '```text'
+            echo "$INSPECT_OUT"
+            echo '```'
+          } > "$MD_FILE"
+        fi
 
         echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
         echo "markdown_path=${MD_FILE}" >> "$GITHUB_OUTPUT"
         echo "html_path=${APPSIZE_HTML}" >> "$GITHUB_OUTPUT"
+        echo "baseline_path=${RESOLVED_BASE}" >> "$GITHUB_OUTPUT"
 
         cat "$MD_FILE" >> "$GITHUB_STEP_SUMMARY" || true
+
+    - name: Upload baseline JSON snapshot artifact
+      if: ${{ inputs.save-baseline-artifact == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.baseline-artifact-name }}
+        path: ${{ steps.run-appsize.outputs.baseline_path }}
+        if-no-files-found: warn
+
+    - name: Save baseline JSON snapshot to cache
+      if: ${{ inputs.save-baseline-artifact == 'true' && inputs.baseline-strategy == 'cache' }}
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.run-appsize.outputs.baseline_path }}
+        key: ${{ inputs.baseline-artifact-name }}-${{ github.ref_name }}-${{ github.sha }}
 
     - name: Upload HTML treemap artifact
       if: ${{ inputs.html-report != '' && inputs.upload-html-artifact == 'true' }}
@@ -117,15 +323,19 @@ runs:
         if-no-files-found: warn
 
     - name: Post or update sticky PR comment
-      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      if: ${{ inputs.save-baseline-artifact != 'true' && inputs.comment == 'true' && github.event_name == 'pull_request' }}
       uses: actions/github-script@v7
       env:
-        MD_PATH: ${{ steps.run-diff.outputs.markdown_path }}
+        MD_PATH: ${{ steps.run-appsize.outputs.markdown_path }}
+        COMMENT_ID: ${{ inputs.comment-id }}
       with:
         github-token: ${{ inputs.github-token }}
         script: |
           const fs = require('node:fs');
-          const marker = '<!-- appsize-pr-comment -->';
+          const commentId = (process.env.COMMENT_ID || '').trim();
+          const marker = commentId
+            ? `<!-- appsize-pr-comment:${commentId} -->`
+            : '<!-- appsize-pr-comment -->';
           const body = fs.readFileSync(process.env.MD_PATH, 'utf8');
           const { owner, repo } = context.repo;
           const issue_number = context.issue.number;
@@ -157,8 +367,8 @@ runs:
     - name: Enforce size budget
       shell: bash
       run: |
-        EXIT_CODE="${{ steps.run-diff.outputs.exit_code }}"
+        EXIT_CODE="${{ steps.run-appsize.outputs.exit_code }}"
         if [ "$EXIT_CODE" != "0" ]; then
-          echo "::error::appsize budget check failed (exit code ${EXIT_CODE})"
+          echo "::error::appsize budget/gate check failed (exit code ${EXIT_CODE})"
           exit "$EXIT_CODE"
         fi

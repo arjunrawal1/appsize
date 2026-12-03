@@ -1,5 +1,15 @@
-export { openBundleReader, type BundleEntry, type BundleReader } from './archive/reader.js';
-export { ZipReader, type ZipEntry } from './archive/zip.js';
+export {
+  estimateDirectoryDeflateSize,
+  openBundleReader,
+  type BundleEntry,
+  type BundleReader,
+} from './archive/reader.js';
+export {
+  isSupportedCompressionMethod,
+  UnsupportedCompressionMethodError,
+  ZipReader,
+  type ZipEntry,
+} from './archive/zip.js';
 
 export * from './config/index.js';
 export * from './engine/index.js';
@@ -42,7 +52,12 @@ export {
 
 export { runAudit, type AuditContext } from './analyzer/audit.js';
 export { summarizeCategories } from './analyzer/categories.js';
-export { diffAnalyses, evaluateInspectBudget, resolveEffectiveBudgets } from './analyzer/diff.js';
+export {
+  diffAnalyses,
+  evaluateInspectBudget,
+  resolveEffectiveBudgets,
+  type DiffOptions,
+} from './analyzer/diff.js';
 export {
   analyzeBundle,
   isSavedAnalysisJson,
@@ -64,6 +79,7 @@ export {
   getStickyCommentMarker,
   renderDiffMarkdown,
   STICKY_COMMENT_MARKER,
+  type MarkdownRenderOptions,
 } from './reporters/markdown.js';
 export {
   CODING_AGENT_ENV_VARS,

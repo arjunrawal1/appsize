@@ -1,7 +1,67 @@
+import path from 'node:path';
+import { UnsupportedCompressionMethodError } from '../../archive/zip.js';
 import type { FileEntryReport, FindingFile } from '../../types.js';
 import type { ByteClaimRequest, Rule } from '../types.js';
 
 const DOCS_BASE = 'https://github.com/arjunrawal1/appsize/blob/main/docs/rules.md';
+
+const LOOSE_ASSET_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.heic',
+  '.heif',
+  '.pdf',
+  '.svg',
+  '.ttf',
+  '.otf',
+]);
+
+function normalizeLooseAssetBaseName(filePath: string): string {
+  const base = path.posix.basename(filePath);
+  const ext = path.posix.extname(base);
+  const withoutExt = base.slice(0, base.length - ext.length);
+  return withoutExt
+    .replace(/~(?:iphone|ipad)$/i, '')
+    .replace(/@[123]x$/i, '')
+    .toLowerCase();
+}
+
+function isSystemGeneratedLooseIcon(normalizedName: string): boolean {
+  // Xcode/actool intentionally emits loose AppIcon*.png and LaunchImage*.png outside Assets.car
+  return normalizedName.startsWith('appicon') || normalizedName.startsWith('launchimage');
+}
+
+function isFrameworkLayerAsset(filePath: string, hasFlutter: boolean, hasRn: boolean): boolean {
+  const lower = filePath.toLowerCase();
+  if (hasFlutter && /(?:^|\/)flutter_assets\//.test(lower)) {
+    return true;
+  }
+  if (hasRn && (lower.startsWith('assets/') || /^[^/]+\/assets\//.test(lower))) {
+    // Exclude the main JS/Hermes bundles themselves
+    if (lower.endsWith('.bundle') || lower.endsWith('.jsbundle') || lower.endsWith('.hbc')) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function isNativeLayerAsset(filePath: string, platform: 'ios' | 'android'): boolean {
+  const lower = filePath.toLowerCase();
+  if (platform === 'android') {
+    return lower.startsWith('res/') || /^[^/]+\/res\//.test(lower);
+  }
+  // iOS native layer: loose files outside flutter_assets/, assets/, Frameworks/, PlugIns/, _CodeSignature/
+  return (
+    !/(?:^|\/)flutter_assets\//.test(lower) &&
+    !lower.startsWith('assets/') &&
+    !lower.startsWith('frameworks/') &&
+    !lower.startsWith('plugins/') &&
+    !lower.startsWith('_codesignature/')
+  );
+}
 
 export const duplicateFrameworksInExtensionsRule: Rule = {
   meta: {
@@ -107,6 +167,149 @@ export const duplicateFrameworksInExtensionsRule: Rule = {
   },
 };
 
+export const rnFlutterCrossLayerAssetsRule: Rule = {
+  meta: {
+    id: 'duplication/rn-flutter-cross-layer-assets',
+    shortName: 'rn-flutter-cross-layer-assets',
+    pillar: 'Duplication',
+    tier: 1,
+    tierPriority: 35,
+    defaultSeverity: 'warn',
+    confidence: 'high',
+    scored: true,
+    structural: false,
+    platforms: ['ios', 'android'],
+    tags: ['duplication', 'flutter', 'react-native', 'assets', 'sha256'],
+    title: 'Cross-layer duplicate assets between RN/Flutter and native bundle',
+    summary: 'Byte-identical assets duplicated between flutter_assets/ or RN assets/ and native res/.app.',
+    rationale:
+      'Cross-platform apps often bundle the same images or fonts in both the Flutter/React Native asset bundle and the native Android `res/` or iOS `.app` layer, doubling their footprint.',
+    detection:
+      'When Flutter or React Native is detected, lazily hashes size-matching files across framework-layer (`flutter_assets/` or `assets/`) and native-layer (`res/` or `.app` root) paths and flags SHA-256 identical pairs.',
+    remediation:
+      'Keep each shared asset in a single layer (load via Flutter/RN asset bridge or native resource) instead of bundling identical copies in both.',
+    docs: `${DOCS_BASE}#duplicationrn-flutter-cross-layer-assets`,
+  },
+  run(ctx) {
+    const hasFlutter = Boolean(ctx.flutter?.detected);
+    const hasRn = Boolean(ctx.reactNative?.detected);
+    if (!hasFlutter && !hasRn) return null;
+
+    const minBytes = ctx.config.thresholds.duplicateMinBytes;
+    const fwBySize = new Map<number, FileEntryReport[]>();
+    const nativeBySize = new Map<number, FileEntryReport[]>();
+
+    for (const file of ctx.files) {
+      if (file.uncompressedSize < minBytes) continue;
+      if (ctx.isFileIgnored(file.path) || ctx.ledger.isWholeFileClaimed(file.path)) continue;
+
+      if (isFrameworkLayerAsset(file.path, hasFlutter, hasRn)) {
+        const list = fwBySize.get(file.uncompressedSize) ?? [];
+        list.push(file);
+        fwBySize.set(file.uncompressedSize, list);
+      } else if (isNativeLayerAsset(file.path, ctx.platform)) {
+        const list = nativeBySize.get(file.uncompressedSize) ?? [];
+        list.push(file);
+        nativeBySize.set(file.uncompressedSize, list);
+      }
+    }
+
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+    const pairs: Array<{ frameworkPath: string; nativePath: string }> = [];
+
+    for (const [size, fwList] of fwBySize.entries()) {
+      const natList = nativeBySize.get(size);
+      if (!natList || natList.length === 0) continue;
+
+      const natByHash = new Map<string, FileEntryReport[]>();
+      for (const nf of natList) {
+        const readerPath = ctx.entryPathMap.get(nf.path);
+        if (!readerPath) continue;
+        try {
+          const digest = nf.sha256 ?? ctx.reader.hashEntry(readerPath);
+          nf.sha256 = digest;
+          const arr = natByHash.get(digest) ?? [];
+          arr.push(nf);
+          natByHash.set(digest, arr);
+        } catch (err) {
+          if (err instanceof UnsupportedCompressionMethodError) {
+            ctx.addSkippedCheck({
+              check: 'duplication/rn-flutter-cross-layer-assets',
+              path: nf.path,
+              reason: err.message,
+            });
+          }
+        }
+      }
+
+      for (const ff of fwList) {
+        const readerPath = ctx.entryPathMap.get(ff.path);
+        if (!readerPath) continue;
+        let digest: string;
+        try {
+          digest = ff.sha256 ?? ctx.reader.hashEntry(readerPath);
+          ff.sha256 = digest;
+        } catch (err) {
+          if (err instanceof UnsupportedCompressionMethodError) {
+            ctx.addSkippedCheck({
+              check: 'duplication/rn-flutter-cross-layer-assets',
+              path: ff.path,
+              reason: err.message,
+            });
+          }
+          continue;
+        }
+        const matches = natByHash.get(digest);
+        if (!matches || matches.length === 0) continue;
+
+        const canonicalNative = [...matches].sort((a, b) => a.path.localeCompare(b.path))[0]!;
+        if (ctx.ledger.isWholeFileClaimed(ff.path)) continue;
+
+        pairs.push({ frameworkPath: ff.path, nativePath: canonicalNative.path });
+        files.push({
+          path: ff.path,
+          downloadBytes: ff.compressedSize,
+          installBytes: ff.uncompressedSize,
+          detail: `identical to native ${canonicalNative.path}`,
+        });
+        claims.push({
+          filePath: ff.path,
+          downloadBytes: ff.compressedSize,
+          installBytes: ff.uncompressedSize,
+        });
+      }
+    }
+
+    if (files.length === 0) return null;
+
+    const frameworkName = hasFlutter && hasRn ? 'Flutter/React Native' : hasFlutter ? 'Flutter' : 'React Native';
+    return {
+      title: `${files.length} asset${files.length === 1 ? '' : 's'} duplicated between ${frameworkName} and native bundle`,
+      description:
+        `Byte-identical assets are bundled in both the ${frameworkName} asset directory and native platform resources.`,
+      evidence: {
+        duplicateCount: files.length,
+        framework: frameworkName,
+        samplePairs: pairs.slice(0, 10),
+      },
+      fix: {
+        kind: 'deduplication',
+        summary:
+          `Remove redundant copies so each shared asset lives in either ${frameworkName} assets or native resources, not both.`,
+        steps: [
+          'Inspect each duplicated asset pair with `appsize why duplication/rn-flutter-cross-layer-assets <bundle>`.',
+          hasFlutter
+            ? 'Remove duplicate assets from `pubspec.yaml` `flutter.assets` if already served natively, or load native splash/icons from a single source.'
+            : 'Remove duplicate static assets copied into both Metro `assets/` and native Xcode Copy Bundle Resources / Android `res/`.',
+        ],
+      },
+      files,
+      claims,
+    };
+  },
+};
+
 export const duplicateFilesRule: Rule = {
   meta: {
     id: 'duplication/duplicate-files',
@@ -137,6 +340,7 @@ export const duplicateFilesRule: Rule = {
     for (const file of ctx.files) {
       if (file.uncompressedSize < minBytes) continue;
       if (ctx.isFileIgnored(file.path)) continue;
+      if (ctx.ledger.isWholeFileClaimed(file.path)) continue;
       const list = bySize.get(file.uncompressedSize) ?? [];
       list.push(file);
       bySize.set(file.uncompressedSize, list);
@@ -154,8 +358,14 @@ export const duplicateFilesRule: Rule = {
           const group = byHash.get(digest) ?? [];
           group.push(file);
           byHash.set(digest, group);
-        } catch {
-          // Ignore unreadable entries
+        } catch (err) {
+          if (err instanceof UnsupportedCompressionMethodError) {
+            ctx.addSkippedCheck({
+              check: 'duplication/duplicate-files',
+              path: file.path,
+              reason: err.message,
+            });
+          }
         }
       }
     }
@@ -176,7 +386,7 @@ export const duplicateFilesRule: Rule = {
 
       for (let i = 1; i < sorted.length; i++) {
         const dup = sorted[i]!;
-        // Skip files already removed at Tier 1 (e.g. duplicate-frameworks-in-extensions)
+        // Skip files already removed at Tier 1 (e.g. duplicate-frameworks-in-extensions or cross-layer)
         if (ctx.ledger.isWholeFileClaimed(dup.path)) continue;
 
         groupAdded = true;
@@ -226,7 +436,103 @@ export const duplicateFilesRule: Rule = {
   },
 };
 
+export const duplicateAssetsCarAndLooseRule: Rule = {
+  meta: {
+    id: 'duplication/duplicate-assets-car-and-loose',
+    shortName: 'duplicate-assets-car-and-loose',
+    pillar: 'Duplication',
+    tier: 1,
+    tierPriority: 45,
+    defaultSeverity: 'warn',
+    confidence: 'high',
+    scored: true,
+    structural: false,
+    platforms: ['ios'],
+    tags: ['ios', 'duplication', 'assets', 'assets-car'],
+    title: 'Loose image/font files duplicate compiled Assets.car assets',
+    summary: 'Loose image/font file duplicating a named asset already compiled into Assets.car.',
+    rationale:
+      'Including an image or font in both `.xcassets` (compiled into `Assets.car`) and Copy Bundle Resources ships two copies of the same asset inside the app.',
+    detection:
+      'Matches normalized basenames of loose image/font files against named renditions inside `Assets.car` (excluding Xcode-generated `AppIcon*` and `LaunchImage*` files).',
+    remediation:
+      'Remove the loose duplicate file from Copy Bundle Resources and load it from the Asset Catalog via `UIImage(named:)` / `Image(...)`.',
+    docs: `${DOCS_BASE}#duplicationduplicate-assets-car-and-loose`,
+  },
+  run(ctx) {
+    if (!ctx.ios || ctx.ios.assetsCars.length === 0) return null;
+
+    const carAssetNames = new Map<string, string>(); // normalized name -> car path
+    for (const car of ctx.ios.assetsCars) {
+      if (!car.bomValid) continue;
+      for (const r of car.namedAssets) {
+        const norm = r.name.trim().toLowerCase();
+        if (!norm || isSystemGeneratedLooseIcon(norm)) continue;
+        if (!carAssetNames.has(norm)) {
+          carAssetNames.set(norm, car.path);
+        }
+      }
+    }
+
+    if (carAssetNames.size === 0) return null;
+
+    const files: FindingFile[] = [];
+    const claims: ByteClaimRequest[] = [];
+    const matchedNames = new Set<string>();
+
+    for (const file of ctx.files) {
+      if (ctx.isFileIgnored(file.path) || ctx.ledger.isWholeFileClaimed(file.path)) continue;
+      const ext = path.extname(file.path.toLowerCase());
+      if (!LOOSE_ASSET_EXTS.has(ext)) continue;
+
+      const normName = normalizeLooseAssetBaseName(file.path);
+      if (!normName || isSystemGeneratedLooseIcon(normName)) continue;
+
+      const carPath = carAssetNames.get(normName);
+      if (!carPath) continue;
+
+      matchedNames.add(normName);
+      files.push({
+        path: file.path,
+        downloadBytes: file.compressedSize,
+        installBytes: file.uncompressedSize,
+        detail: `also compiled into ${carPath}`,
+      });
+      claims.push({
+        filePath: file.path,
+        downloadBytes: file.compressedSize,
+        installBytes: file.uncompressedSize,
+      });
+    }
+
+    if (files.length === 0) return null;
+
+    return {
+      title: `${files.length} loose file${files.length === 1 ? '' : 's'} duplicate compiled Assets.car assets`,
+      description:
+        'Loose image or font files share the exact asset name of renditions already compiled into `Assets.car`, indicating the same asset is packaged twice.',
+      evidence: {
+        duplicateCount: files.length,
+        assetNames: Array.from(matchedNames).sort(),
+      },
+      fix: {
+        kind: 'deduplication',
+        summary:
+          'Remove the loose duplicate files from Copy Bundle Resources and reference them exclusively via `Assets.car`.',
+        steps: [
+          'Open Build Phases -> Copy Bundle Resources in Xcode and remove loose files already present in `.xcassets`.',
+          'Ensure code loads these assets via `UIImage(named:)` / SwiftUI `Image(...)` rather than `Bundle.main.path(forResource:)`.',
+        ],
+      },
+      files,
+      claims,
+    };
+  },
+};
+
 export const DUPLICATION_RULES: Rule[] = [
   duplicateFrameworksInExtensionsRule,
+  rnFlutterCrossLayerAssetsRule,
   duplicateFilesRule,
+  duplicateAssetsCarAndLooseRule,
 ];

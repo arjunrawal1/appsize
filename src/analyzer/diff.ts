@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { openBundleReader, type BundleReader } from '../archive/reader.js';
 import {
   parseBudgetBytes,
   parseBudgetIncrease,
@@ -9,17 +11,27 @@ import {
   CATEGORY_LABELS,
   SCHEMA_VERSION,
   TOOL_VERSION,
+  type AbiDiffEntry,
+  type AssetsCarDiffEntry,
   type BudgetEvaluation,
   type BudgetViolation,
   type BundleAnalysis,
   type BundleDiff,
   type CategoryDiff,
+  type DexPackageDiffEntry,
   type FileCategory,
   type FileDiffEntry,
+  type FileEntryReport,
+  type FrameworkDiffEntry,
   type Platform,
+  type RenamedFileDiffEntry,
   type SizeBudgetOptions,
   type SkippedCheck,
 } from '../types.js';
+
+export interface DiffOptions {
+  detectRenames?: boolean;
+}
 
 function pctChange(base: number, delta: number): number {
   if (base === 0) return delta === 0 ? 0 : 100;
@@ -227,10 +239,431 @@ export function evaluateInspectBudget(
   };
 }
 
+function tryOpenLazyReader(analysis: BundleAnalysis): BundleReader | null {
+  if (!analysis.inputPath || analysis.inputPath.toLowerCase().endsWith('.json')) {
+    return null;
+  }
+  if (!fs.existsSync(analysis.inputPath)) {
+    return null;
+  }
+  try {
+    return openBundleReader(analysis.inputPath);
+  } catch {
+    return null;
+  }
+}
+
+function resolveReaderEntryHash(
+  reader: BundleReader,
+  analysis: BundleAnalysis,
+  relPath: string
+): string | undefined {
+  const candidates = [relPath];
+  if (analysis.ios?.appBundlePath) {
+    const prefix = analysis.ios.appBundlePath.replace(/\/+$/, '');
+    candidates.unshift(`${prefix}/${relPath}`);
+  }
+  for (const candidate of candidates) {
+    if (reader.hasEntry(candidate)) {
+      try {
+        return reader.hashEntry(candidate);
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function pairRenamedFiles(
+  base: BundleAnalysis,
+  head: BundleAnalysis,
+  baseFiles: Map<string, FileEntryReport>,
+  headFiles: Map<string, FileEntryReport>,
+  removedFiles: FileDiffEntry[],
+  addedFiles: FileDiffEntry[]
+): RenamedFileDiffEntry[] {
+  if (removedFiles.length === 0 || addedFiles.length === 0) {
+    return [];
+  }
+
+  const removedBySize = new Map<number, FileDiffEntry[]>();
+  for (const r of removedFiles) {
+    if (r.baseUncompressed <= 0) continue;
+    const arr = removedBySize.get(r.baseUncompressed) ?? [];
+    arr.push(r);
+    removedBySize.set(r.baseUncompressed, arr);
+  }
+
+  const addedBySize = new Map<number, FileDiffEntry[]>();
+  for (const a of addedFiles) {
+    if (a.headUncompressed <= 0) continue;
+    if (!removedBySize.has(a.headUncompressed)) continue;
+    const arr = addedBySize.get(a.headUncompressed) ?? [];
+    arr.push(a);
+    addedBySize.set(a.headUncompressed, arr);
+  }
+
+  if (addedBySize.size === 0) {
+    return [];
+  }
+
+  const readers: { base: BundleReader | null; head: BundleReader | null } = {
+    base: null,
+    head: null,
+  };
+  let baseReaderTried = false;
+  let headReaderTried = false;
+
+  const getHash = (
+    side: 'base' | 'head',
+    filePath: string
+  ): string | undefined => {
+    const entry = side === 'base' ? baseFiles.get(filePath) : headFiles.get(filePath);
+    if (entry?.sha256) return entry.sha256;
+
+    if (side === 'base') {
+      if (!baseReaderTried) {
+        baseReaderTried = true;
+        readers.base = tryOpenLazyReader(base);
+      }
+      if (!readers.base) return undefined;
+      const digest = resolveReaderEntryHash(readers.base, base, filePath);
+      if (digest && entry) entry.sha256 = digest;
+      return digest;
+    }
+
+    if (!headReaderTried) {
+      headReaderTried = true;
+      readers.head = tryOpenLazyReader(head);
+    }
+    if (!readers.head) return undefined;
+    const digest = resolveReaderEntryHash(readers.head, head, filePath);
+    if (digest && entry) entry.sha256 = digest;
+    return digest;
+  };
+
+  const renamed: RenamedFileDiffEntry[] = [];
+  const pairedRemoved = new Set<string>();
+  const pairedAdded = new Set<string>();
+
+  try {
+    const candidateSizes = Array.from(addedBySize.keys()).sort((a, b) => b - a);
+    for (const size of candidateSizes) {
+      const remGroup = [...(removedBySize.get(size) ?? [])].sort((a, b) =>
+        a.path.localeCompare(b.path)
+      );
+      const addGroup = [...(addedBySize.get(size) ?? [])].sort((a, b) =>
+        a.path.localeCompare(b.path)
+      );
+
+      const remByHash = new Map<string, FileDiffEntry[]>();
+      for (const rem of remGroup) {
+        const digest = getHash('base', rem.path);
+        if (!digest) continue;
+        const arr = remByHash.get(digest) ?? [];
+        arr.push(rem);
+        remByHash.set(digest, arr);
+      }
+
+      if (remByHash.size === 0) continue;
+
+      for (const add of addGroup) {
+        const digest = getHash('head', add.path);
+        if (!digest) continue;
+        const queue = remByHash.get(digest);
+        if (!queue || queue.length === 0) continue;
+
+        const match = queue.shift()!;
+        pairedRemoved.add(match.path);
+        pairedAdded.add(add.path);
+        renamed.push({
+          fromPath: match.path,
+          toPath: add.path,
+          category: add.category,
+          sha256: digest,
+          compressedSize: add.headCompressed,
+          uncompressedSize: add.headUncompressed,
+        });
+      }
+    }
+  } finally {
+    readers.base?.close();
+    readers.head?.close();
+  }
+
+  if (renamed.length > 0) {
+    for (let i = removedFiles.length - 1; i >= 0; i--) {
+      if (pairedRemoved.has(removedFiles[i]!.path)) {
+        removedFiles.splice(i, 1);
+      }
+    }
+    for (let i = addedFiles.length - 1; i >= 0; i--) {
+      if (pairedAdded.has(addedFiles[i]!.path)) {
+        addedFiles.splice(i, 1);
+      }
+    }
+  }
+
+  renamed.sort(
+    (a, b) =>
+      b.compressedSize - a.compressedSize ||
+      b.uncompressedSize - a.uncompressedSize ||
+      a.fromPath.localeCompare(b.fromPath) ||
+      a.toPath.localeCompare(b.toPath)
+  );
+  return renamed;
+}
+
+function diffAssetsCars(base: BundleAnalysis, head: BundleAnalysis): AssetsCarDiffEntry[] {
+  const baseCars = base.ios?.assetsCars ?? [];
+  const headCars = head.ios?.assetsCars ?? [];
+  if (baseCars.length === 0 && headCars.length === 0) return [];
+
+  interface RenditionSlot {
+    catalogPath: string;
+    name: string;
+    scale?: number;
+    idiom?: string;
+    appearance?: string;
+    bytes: number;
+    detail?: string;
+  }
+
+  const indexRenditions = (cars: typeof baseCars): Map<string, RenditionSlot> => {
+    const map = new Map<string, RenditionSlot>();
+    for (const car of cars) {
+      if (!car.bomValid) continue;
+      for (const r of car.namedAssets) {
+        const key = `${car.path}::${r.name}::${r.scale ?? 1}::${r.idiom ?? 'universal'}::${r.appearance ?? 'any'}`;
+        const existing = map.get(key);
+        const bytes = r.size ?? 0;
+        const detailParts = [r.pixelFormat?.trim(), r.encoding].filter(Boolean);
+        if (existing) {
+          existing.bytes += bytes;
+        } else {
+          map.set(key, {
+            catalogPath: car.path,
+            name: r.name,
+            ...(r.scale !== undefined ? { scale: r.scale } : {}),
+            ...(r.idiom !== undefined ? { idiom: r.idiom } : {}),
+            ...(r.appearance !== undefined ? { appearance: r.appearance } : {}),
+            bytes,
+            ...(detailParts.length > 0 ? { detail: detailParts.join('/') } : {}),
+          });
+        }
+      }
+    }
+    return map;
+  };
+
+  const baseMap = indexRenditions(baseCars);
+  const headMap = indexRenditions(headCars);
+  const allKeys = new Set<string>([...baseMap.keys(), ...headMap.keys()]);
+  const out: AssetsCarDiffEntry[] = [];
+
+  for (const key of allKeys) {
+    const b = baseMap.get(key);
+    const h = headMap.get(key);
+    const baseBytes = b?.bytes ?? 0;
+    const headBytes = h?.bytes ?? 0;
+    const delta = headBytes - baseBytes;
+    if (b && h && delta === 0) continue;
+
+    const ref = h ?? b!;
+    const status: AssetsCarDiffEntry['status'] = !b
+      ? 'added'
+      : !h
+        ? 'removed'
+        : delta > 0
+          ? 'grown'
+          : 'shrunk';
+
+    out.push({
+      catalogPath: ref.catalogPath,
+      name: ref.name,
+      ...(ref.scale !== undefined ? { scale: ref.scale } : {}),
+      ...(ref.idiom !== undefined ? { idiom: ref.idiom } : {}),
+      ...(ref.appearance !== undefined ? { appearance: ref.appearance } : {}),
+      status,
+      baseBytes,
+      headBytes,
+      deltaBytes: delta,
+      ...(ref.detail ? { detail: ref.detail } : {}),
+    });
+  }
+
+  return out
+    .sort(
+      (a, b) =>
+        Math.abs(b.deltaBytes) - Math.abs(a.deltaBytes) ||
+        a.catalogPath.localeCompare(b.catalogPath) ||
+        a.name.localeCompare(b.name) ||
+        (a.scale ?? 0) - (b.scale ?? 0)
+    )
+    .slice(0, 100);
+}
+
+function diffNamedBundles(
+  baseList: ReadonlyArray<{ name: string; path: string; compressedSize: number; uncompressedSize: number }>,
+  headList: ReadonlyArray<{ name: string; path: string; compressedSize: number; uncompressedSize: number }>
+): FrameworkDiffEntry[] {
+  if (baseList.length === 0 && headList.length === 0) return [];
+
+  const baseMap = new Map(baseList.map((f) => [f.path, f]));
+  const headMap = new Map(headList.map((f) => [f.path, f]));
+  const allPaths = new Set<string>([...baseMap.keys(), ...headMap.keys()]);
+  const out: FrameworkDiffEntry[] = [];
+
+  for (const p of allPaths) {
+    const b = baseMap.get(p);
+    const h = headMap.get(p);
+    const baseDl = b?.compressedSize ?? 0;
+    const headDl = h?.compressedSize ?? 0;
+    const dlDelta = headDl - baseDl;
+    const baseIn = b?.uncompressedSize ?? 0;
+    const headIn = h?.uncompressedSize ?? 0;
+    const inDelta = headIn - baseIn;
+
+    if (b && h && dlDelta === 0 && inDelta === 0) continue;
+
+    const ref = h ?? b!;
+    const status: FrameworkDiffEntry['status'] = !b
+      ? 'added'
+      : !h
+        ? 'removed'
+        : dlDelta > 0 || (dlDelta === 0 && inDelta > 0)
+          ? 'grown'
+          : 'shrunk';
+
+    out.push({
+      name: ref.name,
+      path: ref.path,
+      status,
+      baseDownload: baseDl,
+      headDownload: headDl,
+      downloadDelta: dlDelta,
+      baseInstall: baseIn,
+      headInstall: headIn,
+      installDelta: inDelta,
+    });
+  }
+
+  return out.sort(
+    (a, b) =>
+      Math.abs(b.downloadDelta) - Math.abs(a.downloadDelta) ||
+      Math.abs(b.installDelta) - Math.abs(a.installDelta) ||
+      a.path.localeCompare(b.path)
+  );
+}
+
+function diffDexPackages(base: BundleAnalysis, head: BundleAnalysis): DexPackageDiffEntry[] {
+  const basePkgs = base.android?.dexPackages ?? [];
+  const headPkgs = head.android?.dexPackages ?? [];
+  if (basePkgs.length === 0 && headPkgs.length === 0) return [];
+
+  const baseMap = new Map(basePkgs.map((p) => [p.packageName, p]));
+  const headMap = new Map(headPkgs.map((p) => [p.packageName, p]));
+  const allNames = new Set<string>([...baseMap.keys(), ...headMap.keys()]);
+  const out: DexPackageDiffEntry[] = [];
+
+  for (const pkgName of allNames) {
+    const b = baseMap.get(pkgName);
+    const h = headMap.get(pkgName);
+    const baseBytes = b?.estimatedBytes ?? 0;
+    const headBytes = h?.estimatedBytes ?? 0;
+    const deltaBytes = headBytes - baseBytes;
+    const baseMethods = b?.methodCount ?? 0;
+    const headMethods = h?.methodCount ?? 0;
+    const methodDelta = headMethods - baseMethods;
+
+    if (b && h && deltaBytes === 0 && methodDelta === 0) continue;
+
+    const status: DexPackageDiffEntry['status'] = !b
+      ? 'added'
+      : !h
+        ? 'removed'
+        : deltaBytes > 0 || (deltaBytes === 0 && methodDelta > 0)
+          ? 'grown'
+          : 'shrunk';
+
+    out.push({
+      packageName: pkgName,
+      status,
+      baseBytes,
+      headBytes,
+      deltaBytes,
+      baseMethodCount: baseMethods,
+      headMethodCount: headMethods,
+      methodCountDelta: methodDelta,
+    });
+  }
+
+  return out
+    .sort(
+      (a, b) =>
+        Math.abs(b.deltaBytes) - Math.abs(a.deltaBytes) ||
+        a.packageName.localeCompare(b.packageName)
+    )
+    .slice(0, 100);
+}
+
+function diffAbis(base: BundleAnalysis, head: BundleAnalysis): AbiDiffEntry[] {
+  const baseAbis = base.android?.abis ?? [];
+  const headAbis = head.android?.abis ?? [];
+  if (baseAbis.length === 0 && headAbis.length === 0) return [];
+
+  const baseMap = new Map(baseAbis.map((a) => [a.abi, a]));
+  const headMap = new Map(headAbis.map((a) => [a.abi, a]));
+  const allAbis = new Set<string>([...baseMap.keys(), ...headMap.keys()]);
+  const out: AbiDiffEntry[] = [];
+
+  for (const abi of allAbis) {
+    const b = baseMap.get(abi);
+    const h = headMap.get(abi);
+    const baseDl = b?.compressedSize ?? 0;
+    const headDl = h?.compressedSize ?? 0;
+    const dlDelta = headDl - baseDl;
+    const baseIn = b?.uncompressedSize ?? 0;
+    const headIn = h?.uncompressedSize ?? 0;
+    const inDelta = headIn - baseIn;
+
+    if (b && h && dlDelta === 0 && inDelta === 0 && b.libCount === h.libCount) continue;
+
+    const status: AbiDiffEntry['status'] = !b
+      ? 'added'
+      : !h
+        ? 'removed'
+        : dlDelta > 0 || (dlDelta === 0 && inDelta > 0)
+          ? 'grown'
+          : 'shrunk';
+
+    out.push({
+      abi,
+      status,
+      baseDownload: baseDl,
+      headDownload: headDl,
+      downloadDelta: dlDelta,
+      baseInstall: baseIn,
+      headInstall: headIn,
+      installDelta: inDelta,
+      baseLibCount: b?.libCount ?? 0,
+      headLibCount: h?.libCount ?? 0,
+    });
+  }
+
+  return out.sort(
+    (a, b) =>
+      Math.abs(b.downloadDelta) - Math.abs(a.downloadDelta) ||
+      a.abi.localeCompare(b.abi)
+  );
+}
+
 export function diffAnalyses(
   base: BundleAnalysis,
   head: BundleAnalysis,
-  budgets?: SizeBudgetOptions
+  budgets?: SizeBudgetOptions,
+  options: DiffOptions = {}
 ): BundleDiff {
   const startedAt = performance.now();
 
@@ -350,6 +783,12 @@ export function diffAnalyses(
     }
   }
 
+  // SHA-256 rename/move pairing (removes matched pairs from addedFiles/removedFiles)
+  const renamedFiles =
+    options.detectRenames === false
+      ? []
+      : pairRenamedFiles(base, head, baseFiles, headFiles, removedFiles, addedFiles);
+
   addedFiles.sort(
     (a, b) =>
       b.compressedDelta - a.compressedDelta ||
@@ -374,6 +813,13 @@ export function diffAnalyses(
       a.uncompressedDelta - b.uncompressedDelta ||
       a.path.localeCompare(b.path)
   );
+
+  // Deep structural diffs
+  const assetsCarDiff = diffAssetsCars(base, head);
+  const frameworkDiff = diffNamedBundles(base.ios?.frameworks ?? [], head.ios?.frameworks ?? []);
+  const extensionDiff = diffNamedBundles(base.ios?.extensions ?? [], head.ios?.extensions ?? []);
+  const dexPackageDiff = diffDexPackages(base, head);
+  const abiDiff = diffAbis(base, head);
 
   // Audit finding changes keyed by stable id
   const baseIds = new Set(base.audit.findings.map((f) => f.id));
@@ -528,7 +974,12 @@ export function diffAnalyses(
     removedFiles,
     grownFiles,
     shrunkFiles,
-    renamedFiles: [],
+    renamedFiles,
+    assetsCarDiff,
+    frameworkDiff,
+    extensionDiff,
+    dexPackageDiff,
+    abiDiff,
     newFindings,
     resolvedFindings,
     headAnalysis: head,

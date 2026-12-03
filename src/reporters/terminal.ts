@@ -142,6 +142,19 @@ export function renderInspectTerminal(
     metaParts.push(ver ? `${analysis.ios.bundleId} ${ver}` : analysis.ios.bundleId);
   }
   if (analysis.ios?.minOsVersion) metaParts.push(`minOS ${analysis.ios.minOsVersion}`);
+  if (analysis.android?.manifest?.packageName) {
+    const m = analysis.android.manifest;
+    const pkg = m.packageName!;
+    const ver = m.versionName
+      ? m.versionCode !== undefined
+        ? `${m.versionName} (${m.versionCode})`
+        : m.versionName
+      : undefined;
+    metaParts.push(ver ? `${pkg} ${ver}` : pkg);
+  }
+  if (analysis.android?.manifest?.minSdkVersion !== undefined) {
+    metaParts.push(`minSDK ${analysis.android.manifest.minSdkVersion}`);
+  }
   if (analysis.android?.primaryAbi) metaParts.push(`ABI ${analysis.android.primaryAbi}`);
   const elapsedSec = (analysis.elapsedMilliseconds / 1000).toFixed(2);
   lines.push(
@@ -231,9 +244,9 @@ export function renderInspectTerminal(
     );
   }
 
-  // 5. Platform Highlights
+  // 5. Platform & Framework Highlights
   if (analysis.ios) {
-    const { binaries, frameworks, extensions, assetsCars } = analysis.ios;
+    const { binaries, frameworks, extensions, assetsCars, provisioningProfile } = analysis.ios;
     if (binaries.length > 0) {
       lines.push('');
       lines.push(c.bold('Mach-O Binaries'));
@@ -270,13 +283,17 @@ export function renderInspectTerminal(
         );
       }
     }
-    if (frameworks.length > 0 || extensions.length > 0) {
+    if (frameworks.length > 0 || extensions.length > 0 || provisioningProfile) {
       lines.push('');
-      lines.push(
-        c.dim(
-          `  Embedded: ${frameworks.length} framework(s), ${extensions.length} app extension(s), ${analysis.ios.localizations.length} locale(s)`
-        )
-      );
+      const extraParts = [
+        `${frameworks.length} framework(s)`,
+        `${extensions.length} app extension(s)`,
+        `${analysis.ios.localizations.length} locale(s)`,
+      ];
+      if (provisioningProfile) {
+        extraParts.push(`profile: ${provisioningProfile.profileType}`);
+      }
+      lines.push(c.dim(`  Embedded: ${extraParts.join(', ')}`));
     }
   }
 
@@ -287,15 +304,85 @@ export function renderInspectTerminal(
     lines.push(
       `  DEX Bytecode: ${a.multidexCount} file(s), ${a.totalDexMethods.toLocaleString()} methods, ${a.totalDexStrings.toLocaleString()} strings, ${a.totalDexClasses.toLocaleString()} classes`
     );
+    if (a.dexPackages && a.dexPackages.length > 0) {
+      const topPkgs = a.dexPackages
+        .slice(0, 3)
+        .map((p) => `${p.packageName} (${formatBytes(p.estimatedBytes)})`)
+        .join(', ');
+      lines.push(`  Top DEX Pkgs: ${c.dim(topPkgs)}`);
+    }
     if (a.abis.length > 0) {
       const abiSummary = a.abis
         .map((abi) => `${abi.abi}: ${formatBytes(abi.compressedSize)} (${abi.libCount})`)
         .join('  |  ');
       lines.push(`  Native ABIs:  ${abiSummary}`);
     }
+    if (a.nativeLibPackaging) {
+      const nlp = a.nativeLibPackaging;
+      const parts: string[] = [];
+      if (nlp.extractNativeLibs !== undefined) {
+        parts.push(`extractNativeLibs=${String(nlp.extractNativeLibs)}`);
+      }
+      parts.push(`${nlp.uncompressedCount} stored / ${nlp.compressedCount} compressed`);
+      if (nlp.unaligned16KbCount > 0) {
+        parts.push(c.red(`${nlp.unaligned16KbCount} unaligned (< 16 KB)`));
+      }
+      lines.push(`  Native Libs:  ${parts.join(' · ')}`);
+    }
+    if (a.bundleConfig) {
+      const bc = a.bundleConfig;
+      lines.push(
+        `  AAB Splits:   ABI=${bc.abiSplitEnabled ? 'on' : c.yellow('off')} · Density=${bc.densitySplitEnabled ? 'on' : c.yellow('off')} · Language=${bc.languageSplitEnabled ? 'on' : c.yellow('off')}`
+      );
+    }
     lines.push(
       `  Buckets:      res/ ${formatBytes(a.res.compressed)}  •  assets/ ${formatBytes(a.assets.compressed)}  •  resources.arsc ${formatBytes(a.resourcesArsc.compressed)}  •  kotlin/ ${formatBytes(a.kotlin.compressed)}  •  META-INF/ ${formatBytes(a.metaInf.compressed)}`
     );
+  }
+
+  if (analysis.reactNative?.detected) {
+    const rn = analysis.reactNative;
+    lines.push('');
+    lines.push(c.bold(rn.isExpo ? 'React Native / Expo Runtime' : 'React Native Runtime'));
+    const engines = rn.jsEngines.length > 0 ? rn.jsEngines.join(', ') : 'none detected';
+    lines.push(
+      `  JS Engine(s): ${rn.hasDualJsEngines ? c.red(engines) : engines}  ·  JS/HBC Share: ${rn.jsBundleSharePercent.toFixed(1)}% (${formatBytes(rn.totalJsBundleDownloadBytes)} dl)`
+    );
+    if (rn.bundles.length > 0) {
+      const bSummary = rn.bundles
+        .slice(0, 3)
+        .map((b) =>
+          b.kind === 'hermes'
+            ? `${b.path} (Hermes v${b.hermes?.version ?? '?'}${b.hermes?.hasDebugInfo ? `, debug ${formatBytes(b.hermes.debugInfoBytes)}` : ''})`
+            : `${b.path} (${b.isMinified === false ? 'unminified JS' : 'plain JS'})`
+        )
+        .join(', ');
+      lines.push(`  Bundles:      ${bSummary}`);
+    }
+    if (rn.sourcemaps.length > 0) {
+      lines.push(`  Sourcemaps:   ${c.red(`${rn.sourcemaps.length} bundled sourcemap file(s)`)}`);
+    }
+  }
+
+  if (analysis.flutter?.detected) {
+    const fl = analysis.flutter;
+    lines.push('');
+    lines.push(c.bold('Flutter Runtime'));
+    lines.push(
+      `  Footprint:    App Snapshot ${formatBytes(fl.appSnapshotDownloadBytes)} · Engine ${formatBytes(fl.engineDownloadBytes)} · flutter_assets ${formatBytes(fl.flutterAssetsDownloadBytes)} (${fl.flutterSharePercent.toFixed(1)}% of download)`
+    );
+    const flNotes: string[] = [
+      `${fl.flutterAssetsFileCount} asset file(s)`,
+      `NOTICES.Z ${formatBytes(fl.noticesCompressedBytes)}`,
+    ];
+    if (fl.shaderCount > 0) flNotes.push(`${fl.shaderCount} shader(s) (${formatBytes(fl.shaderBytes)})`);
+    if (fl.nonTreeShakenIconFonts.length > 0) {
+      flNotes.push(c.yellow(`${fl.nonTreeShakenIconFonts.length} un-tree-shaken icon font(s)`));
+    }
+    if (fl.hasUnsplitDebugInfo) {
+      flNotes.push(c.yellow(`unsplit debug info ${formatBytes(fl.unsplitDebugInfoBytes)}`));
+    }
+    lines.push(`  Details:      ${flNotes.join(' · ')}`);
   }
 
   // 6. Top Largest Files
@@ -526,6 +613,45 @@ export function renderDiffTerminal(
   renderChanges('Shrunk Files', diff.shrunkFiles);
   renderChanges('Removed Files', diff.removedFiles);
 
+  if (diff.renamedFiles.length > 0) {
+    lines.push('');
+    lines.push(c.bold(`Renamed / Moved Files (${diff.renamedFiles.length} matched by SHA-256)`));
+    for (const r of diff.renamedFiles.slice(0, topN)) {
+      lines.push(
+        `  ${truncatePath(r.fromPath, 30)} → ${truncatePath(r.toPath, 30)} ${c.dim(`(${formatBytes(r.compressedSize)})`)}`
+      );
+    }
+  }
+
+  if (diff.assetsCarDiff.length > 0) {
+    lines.push('');
+    lines.push(c.bold(`Assets.car Rendition Deltas (top ${Math.min(diff.assetsCarDiff.length, topN)})`));
+    for (const r of diff.assetsCarDiff.slice(0, topN)) {
+      const label = `${r.name}${r.scale ? `@${r.scale}x` : ''}`;
+      lines.push(
+        `  ${padRight(truncatePath(label, 52), 52)} ${colorDelta(
+          r.deltaBytes,
+          padLeft(formatSignedBytes(r.deltaBytes), 12),
+          c
+        )} ${c.dim(`[${r.status}]`)}`
+      );
+    }
+  }
+
+  if (diff.dexPackageDiff.length > 0) {
+    lines.push('');
+    lines.push(c.bold(`DEX Package Deltas (top ${Math.min(diff.dexPackageDiff.length, topN)})`));
+    for (const pkg of diff.dexPackageDiff.slice(0, topN)) {
+      lines.push(
+        `  ${padRight(truncatePath(pkg.packageName, 52), 52)} ${colorDelta(
+          pkg.deltaBytes,
+          padLeft(formatSignedBytes(pkg.deltaBytes), 12),
+          c
+        )} ${c.dim(`[${pkg.status}]`)}`
+      );
+    }
+  }
+
   if (diff.newFindings.length > 0) {
     lines.push('');
     lines.push(c.bold(`New Findings (${diff.newFindings.length})`));
@@ -579,9 +705,7 @@ export function renderWhyFindingTerminal(
   lines.push(
     `  Identity:    ID=${finding.id} · Fingerprint=${finding.fingerprint}${rank !== undefined ? ` · Rank=#${rank}` : ''}`
   );
-  lines.push(
-    `  Impact:      -${finding.headlinePoints.toFixed(1)} headline pts`
-  );
+  lines.push(`  Impact:      -${finding.headlinePoints.toFixed(1)} headline pts`);
   lines.push(
     `  Reclaimable: ${c.green(formatBytes(finding.netReclaimableDownloadBytes))} download / ${c.green(formatBytes(finding.netReclaimableInstallBytes))} install (net)`
   );
@@ -608,7 +732,11 @@ export function renderWhyFindingTerminal(
     lines.push('');
     lines.push(c.bold('Evidence'));
     for (const [k, v] of evidenceEntries) {
-      const rendered = Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
+      const rendered = Array.isArray(v)
+        ? v.map((item) => (typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item))).join(', ')
+        : typeof v === 'object' && v !== null
+          ? JSON.stringify(v)
+          : String(v);
       lines.push(`  ${padRight(k, 30)} ${rendered}`);
     }
   }
