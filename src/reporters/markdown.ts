@@ -107,8 +107,15 @@ export function renderDiffMarkdown(
     lines.push(`### New Regressions Introduced (${diff.newFindings.length})`);
     lines.push('');
     for (const f of diff.newFindings.slice(0, maxFindings)) {
+      const filePreview =
+        f.files.length > 0
+          ? `: ${f.files
+              .slice(0, 3)
+              .map((file) => `\`${escapeMd(file.path)}\``)
+              .join(', ')}${f.files.length > 3 ? ` +${f.files.length - 3} more` : ''}`
+          : '';
       lines.push(
-        `- **[${f.severity.toUpperCase()}] ${f.title}** (\`${f.ruleId}\`, ~${formatBytes(f.netReclaimableDownloadBytes)} download reclaimable) — ${f.fix.summary}`
+        `- **[${f.severity.toUpperCase()}] ${f.title}** (\`${f.ruleId}\`, ~${formatBytes(f.netReclaimableDownloadBytes)} download reclaimable${filePreview}) — ${f.fix.summary}`
       );
     }
   }
