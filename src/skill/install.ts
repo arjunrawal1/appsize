@@ -61,7 +61,7 @@ export function resolveSkillSourcePath(): string {
     if (fs.existsSync(candidate) && fs.existsSync(pkgCandidate)) {
       try {
         const pkg = JSON.parse(fs.readFileSync(pkgCandidate, 'utf8')) as { name?: string };
-        if (pkg.name === 'appsize') {
+        if (pkg.name === 'appsize-cli' || pkg.name === 'appsize') {
           return candidate;
         }
       } catch {

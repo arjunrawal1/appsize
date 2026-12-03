@@ -5,6 +5,12 @@ All notable changes to `appsize` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-03
+
+### Changed
+- **npm Package Name (`appsize-cli`):** Published the npm package as `appsize-cli` while keeping the `appsize` CLI executable (`bin.appsize`), `arjunrawal1/appsize@v1` GitHub Action, and `appsize.config.json` config names intact.
+- **Package Manifest Normalization:** Normalized `bin.appsize` (`dist/cli.js`) and `repository.url` (`git+https://github.com/arjunrawal1/appsize.git`) for clean npm publishing with zero manifest warnings, and updated `resolveSkillSourcePath()` to match `appsize-cli`.
+
 ## [1.0.1] - 2026-12-03
 
 ### Fixed

@@ -16,12 +16,12 @@ Use `appsize` whenever you need to inspect a mobile app bundle, investigate an i
 
 ### 1. Inspect a bundle (`inspect` or shorthand `appsize <path>`)
 ```bash
-npx appsize MyApp.ipa
-npx appsize inspect MyApp.xcarchive --verbose
-npx appsize inspect app-release.aab --json --json-out base-appsize.json
-npx appsize inspect MyApp.ipa --score
-npx appsize inspect MyApp.ipa --html treemap.html
-npx appsize inspect MyApp.ipa --category Binary,Assets --no-warnings
+npx appsize-cli MyApp.ipa
+npx appsize-cli inspect MyApp.xcarchive --verbose
+npx appsize-cli inspect app-release.aab --json --json-out base-appsize.json
+npx appsize-cli inspect MyApp.ipa --score
+npx appsize-cli inspect MyApp.ipa --html treemap.html
+npx appsize-cli inspect MyApp.ipa --category Binary,Assets --no-warnings
 ```
 
 Key flags:
@@ -35,9 +35,9 @@ Key flags:
 Accepts any combination of `.ipa`, `.xcarchive`, `.app`, `.aab`, `.apk`, and saved `schemaVersion: 1` JSON snapshots. Automatically pairs renamed/moved files by SHA-256 hash (`renamedFiles`).
 
 ```bash
-npx appsize diff base-appsize.json build/MyApp.ipa --max-increase 500KB --min-score 80
-npx appsize diff main.aab pr.aab --markdown --comment-id android --html diff-treemap.html
-npx appsize diff base.json head.apk --json --fail-on error
+npx appsize-cli diff base-appsize.json build/MyApp.ipa --max-increase 500KB --min-score 80
+npx appsize-cli diff main.aab pr.aab --markdown --comment-id android --html diff-treemap.html
+npx appsize-cli diff base.json head.apk --json --fail-on error
 ```
 
 Key diff & gating flags:
@@ -52,33 +52,33 @@ Key diff & gating flags:
 Resolve a finding by 1-based rank, rule ID (full or short name), fingerprint prefix, or bundle file path:
 
 ```bash
-npx appsize why 1 MyApp.ipa
-npx appsize why binary/unstripped-macho MyApp.ipa --json
-npx appsize why unstripped-elf app-release.apk
-npx appsize why Payload/MyApp.app/Assets.car MyApp.ipa
+npx appsize-cli why 1 MyApp.ipa
+npx appsize-cli why binary/unstripped-macho MyApp.ipa --json
+npx appsize-cli why unstripped-elf app-release.apk
+npx appsize-cli why Payload/MyApp.app/Assets.car MyApp.ipa
 ```
 
 Prints exact evidence, byte & headline score impact, affected files, step-by-step fix instructions, and rule documentation link.
 
 ### 4. Inspect and configure rules (`rules`)
 ```bash
-npx appsize rules list
-npx appsize rules list --category Binary --platform ios --json
-npx appsize rules list --tag flutter
-npx appsize rules explain elf-16kb-alignment
-npx appsize rules set assets/oversized-loose-images error
-npx appsize rules disable binary/swift-reflection-metadata
-npx appsize rules enable binary/swift-reflection-metadata --severity warn
-npx appsize rules category Duplication error
-npx appsize rules ignore-tag fonts
-npx appsize rules unignore-tag fonts
+npx appsize-cli rules list
+npx appsize-cli rules list --category Binary --platform ios --json
+npx appsize-cli rules list --tag flutter
+npx appsize-cli rules explain elf-16kb-alignment
+npx appsize-cli rules set assets/oversized-loose-images error
+npx appsize-cli rules disable binary/swift-reflection-metadata
+npx appsize-cli rules enable binary/swift-reflection-metadata --severity warn
+npx appsize-cli rules category Duplication error
+npx appsize-cli rules ignore-tag fonts
+npx appsize-cli rules unignore-tag fonts
 ```
 
 ### 5. Bootstrap CI and install coding agent skills (`init-ci`, `install-skill`)
 ```bash
-npx appsize init-ci --platform both --baseline artifact
-npx appsize install-skill --target all --project --dry-run
-npx appsize install-skill --target cursor --global
+npx appsize-cli init-ci --platform both --baseline artifact
+npx appsize-cli install-skill --target all --project --dry-run
+npx appsize-cli install-skill --target cursor --global
 ```
 
 ## 5 Pillars & 32 Rules
@@ -142,17 +142,17 @@ Note: findings suppressed in `ignore.findings` are still accounted for in `audit
 
 1. **Snapshot baseline & inspect structured findings:**
    ```bash
-   npx appsize inspect <bundle> --json --json-out before.json
+   npx appsize-cli inspect <bundle> --json --json-out before.json
    ```
    Read `audit.score`, `audit.projected` (top-3 fix simulation), and `audit.findings` (already sorted worst-first by `headlinePoints` and `netReclaimableDownloadBytes`).
 2. **Deep-dive top findings before editing build settings or assets:**
    ```bash
-   npx appsize why 1 <bundle> --json
+   npx appsize-cli why 1 <bundle> --json
    ```
    Follow `finding.fix.steps` and inspect `finding.evidence` and `finding.files`.
 3. **Apply minimal, high-impact fixes** in Xcode build settings, Gradle/R8/bundletool config, Hermes/Flutter build flags, or asset pipelines.
 4. **Rebuild and verify exact savings:**
    ```bash
-   npx appsize diff before.json <rebuilt-bundle> --json
+   npx appsize-cli diff before.json <rebuilt-bundle> --json
    ```
    Confirm `deltas.downloadSize < 0`, resolved findings in `resolvedFindings`, zero unintended `newFindings`, and improved `headAnalysis.audit.score`.

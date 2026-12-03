@@ -108,7 +108,7 @@ describe('appsize install-skill', () => {
       expect(fs.existsSync(dest)).toBe(true);
       const content = fs.readFileSync(dest, 'utf8');
       expect(content).toContain('name: appsize');
-      expect(content).toContain('appsize why');
+      expect(content).toContain('appsize-cli why');
       expect(content).toContain('appsize.config.json');
     }
 

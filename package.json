@@ -1,13 +1,13 @@
 {
-  "name": "appsize",
-  "version": "1.0.1",
+  "name": "appsize-cli",
+  "version": "1.0.2",
   "description": "Local-first, offline mobile app bundle size analyzer, 5-pillar diagnostic engine, zero-CDN interactive HTML treemap, and GitHub PR size-diff CLI for iOS, Android, React Native/Expo, and Flutter",
   "type": "module",
   "license": "MIT",
   "author": "Arjun Rawal",
   "repository": {
     "type": "git",
-    "url": "https://github.com/arjunrawal1/appsize.git"
+    "url": "git+https://github.com/arjunrawal1/appsize.git"
   },
   "homepage": "https://github.com/arjunrawal1/appsize#readme",
   "bugs": {
@@ -48,7 +48,7 @@
     }
   },
   "bin": {
-    "appsize": "./dist/cli.js"
+    "appsize": "dist/cli.js"
   },
   "files": [
     "dist",

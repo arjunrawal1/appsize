@@ -9,31 +9,31 @@ Built in pure TypeScript on Node.js `>= 20` with **zero runtime dependencies**, 
 ## Quickstart
 
 ```bash
-# Inspect any iOS or Android bundle (shorthand or `inspect`)
-npx appsize MyApp.ipa
-npx appsize inspect MyApp.xcarchive --html treemap.html
-npx appsize inspect app-release.aab --json --json-out base-appsize.json
+# Run directly with npx (or install globally: `npm install -g appsize-cli`, which provides the `appsize` command)
+npx appsize-cli MyApp.ipa
+npx appsize-cli inspect MyApp.xcarchive --html treemap.html
+npx appsize-cli inspect app-release.aab --json --json-out base-appsize.json
 
 # Print just the 0–100 Size Health Score
-npx appsize inspect MyApp.ipa --score
+npx appsize-cli inspect MyApp.ipa --score
 
 # Deep-dive a finding (by rank, rule ID, fingerprint prefix, or file path)
-npx appsize why 1 MyApp.ipa
-npx appsize why binary/unstripped-macho MyApp.ipa
+npx appsize-cli why 1 MyApp.ipa
+npx appsize-cli why binary/unstripped-macho MyApp.ipa
 
 # Diff two builds (bundles, saved schemaVersion 1 JSON snapshots, or a mix)
-npx appsize diff base-appsize.json MyApp-pr.ipa --max-increase 500KB --min-score 80
-npx appsize diff main.aab pr.aab --markdown --html diff-treemap.html
+npx appsize-cli diff base-appsize.json MyApp-pr.ipa --max-increase 500KB --min-score 80
+npx appsize-cli diff main.aab pr.aab --markdown --html diff-treemap.html
 
 # Inspect or configure rules in appsize.config.json
-npx appsize rules list
-npx appsize rules explain elf-16kb-alignment
+npx appsize-cli rules list
+npx appsize-cli rules explain elf-16kb-alignment
 
 # Scaffold a turnkey GitHub Actions PR size-gate workflow
-npx appsize init-ci --platform both --baseline artifact
+npx appsize-cli init-ci --platform both --baseline artifact
 
 # Install the coding-agent skill (Cursor, Claude Code, Codex, OpenCode)
-npx appsize install-skill
+npx appsize-cli install-skill
 ```
 
 ---
@@ -182,7 +182,7 @@ jobs:
           comment-id: android
 ```
 
-Run `npx appsize init-ci --platform both --baseline artifact` to generate a ready-to-use multi-platform workflow automatically.
+Run `npx appsize-cli init-ci --platform both --baseline artifact` to generate a ready-to-use multi-platform workflow automatically.
 
 ---
 
@@ -239,15 +239,15 @@ Install the skill into your project or global agent directory:
 
 ```bash
 # Auto-detect installed coding agents (defaults to Cursor)
-npx appsize install-skill
+npx appsize-cli install-skill
 
 # Install for specific or all supported agents (cursor, claude, codex, opencode)
-npx appsize install-skill --target all --project
-npx appsize install-skill --target cursor,claude --global
+npx appsize-cli install-skill --target all --project
+npx appsize-cli install-skill --target cursor,claude --global
 
 # Preview paths without writing files, or overwrite an existing copy
-npx appsize install-skill --target all --dry-run
-npx appsize install-skill --target cursor --force
+npx appsize-cli install-skill --target all --dry-run
+npx appsize-cli install-skill --target cursor --force
 ```
 
 ---

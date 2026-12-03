@@ -6,7 +6,7 @@ import type {
 } from './config/types.js';
 
 export const SCHEMA_VERSION = 1 as const;
-export const TOOL_VERSION = '1.0.1';
+export const TOOL_VERSION = '1.0.2';
 
 export type Platform = 'ios' | 'android';
 export type BundleFormat = 'ipa' | 'xcarchive' | 'app' | 'aab' | 'apk';
