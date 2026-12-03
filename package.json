@@ -1,0 +1,65 @@
+{
+  "name": "appsize",
+  "version": "0.1.0",
+  "description": "Open-source mobile app bundle size analyzer, optimizer, interactive HTML treemap, and GitHub PR size-diff CLI for iOS (.ipa/.xcarchive/.app) and Android (.aab/.apk)",
+  "type": "module",
+  "license": "MIT",
+  "author": "Arjun Rawal",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arjunrawal1/appsize.git"
+  },
+  "homepage": "https://github.com/arjunrawal1/appsize#readme",
+  "bugs": {
+    "url": "https://github.com/arjunrawal1/appsize/issues"
+  },
+  "keywords": [
+    "ios",
+    "android",
+    "ipa",
+    "xcarchive",
+    "aab",
+    "apk",
+    "bundle-size",
+    "app-size",
+    "mach-o",
+    "dex",
+    "elf",
+    "treemap",
+    "ci",
+    "mobile"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "appsize": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

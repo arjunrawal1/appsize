@@ -1,0 +1,164 @@
+name: 'appsize — Mobile Bundle Size Diff'
+description: 'Analyze and diff iOS (.ipa/.xcarchive/.app) and Android (.aab/.apk) bundle sizes, post a sticky PR comment, upload an HTML treemap, and enforce size budgets.'
+author: 'Arjun Rawal'
+branding:
+  icon: 'bar-chart-2'
+  color: 'blue'
+
+inputs:
+  base:
+    description: 'Path to base bundle (.ipa, .xcarchive, .app, .aab, .apk) or saved appsize JSON snapshot'
+    required: true
+  head:
+    description: 'Path to head bundle (.ipa, .xcarchive, .app, .aab, .apk) or saved appsize JSON snapshot'
+    required: true
+  max-increase:
+    description: 'Maximum allowed download size increase (e.g. 500KB, 2MB, 5%)'
+    required: false
+    default: ''
+  max-size:
+    description: 'Maximum allowed head download size (e.g. 50MB)'
+    required: false
+    default: ''
+  top:
+    description: 'Number of top changed files to include in the PR comment'
+    required: false
+    default: '10'
+  comment:
+    description: 'Post or update a sticky PR comment with the Markdown diff report'
+    required: false
+    default: 'true'
+  html-report:
+    description: 'Optional output path for the interactive HTML diff treemap'
+    required: false
+    default: ''
+  upload-html-artifact:
+    description: 'Upload the generated HTML treemap as a GitHub Actions workflow artifact'
+    required: false
+    default: 'false'
+  artifact-name:
+    description: 'Artifact name when upload-html-artifact is true'
+    required: false
+    default: 'appsize-treemap'
+  github-token:
+    description: 'GitHub token for posting sticky PR comments'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: 'Exit code from appsize diff (0 = within budget, 1 = budget breached)'
+    value: ${{ steps.run-diff.outputs.exit_code }}
+  markdown-path:
+    description: 'Path to the generated Markdown report file'
+    value: ${{ steps.run-diff.outputs.markdown_path }}
+  html-path:
+    description: 'Path to the generated HTML treemap (if html-report was set)'
+    value: ${{ steps.run-diff.outputs.html_path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Build appsize CLI
+      shell: bash
+      run: |
+        if [ ! -f "${{ github.action_path }}/dist/cli.js" ]; then
+          cd "${{ github.action_path }}"
+          npm ci --no-audit --no-fund
+          npm run build
+        fi
+
+    - name: Run appsize diff
+      id: run-diff
+      shell: bash
+      env:
+        APPSIZE_BASE: ${{ inputs.base }}
+        APPSIZE_HEAD: ${{ inputs.head }}
+        APPSIZE_MAX_INCREASE: ${{ inputs.max-increase }}
+        APPSIZE_MAX_SIZE: ${{ inputs.max-size }}
+        APPSIZE_TOP: ${{ inputs.top }}
+        APPSIZE_HTML: ${{ inputs.html-report }}
+      run: |
+        MD_FILE="${RUNNER_TEMP}/appsize-comment.md"
+        ARGS=(diff "$APPSIZE_BASE" "$APPSIZE_HEAD" --markdown --top "$APPSIZE_TOP")
+
+        if [ -n "$APPSIZE_MAX_INCREASE" ]; then
+          ARGS+=(--max-increase "$APPSIZE_MAX_INCREASE")
+        fi
+        if [ -n "$APPSIZE_MAX_SIZE" ]; then
+          ARGS+=(--max-size "$APPSIZE_MAX_SIZE")
+        fi
+        if [ -n "$APPSIZE_HTML" ]; then
+          ARGS+=(--html "$APPSIZE_HTML")
+        fi
+
+        set +e
+        node "${{ github.action_path }}/dist/cli.js" "${ARGS[@]}" > "$MD_FILE"
+        EXIT_CODE=$?
+        set -e
+
+        echo "exit_code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+        echo "markdown_path=${MD_FILE}" >> "$GITHUB_OUTPUT"
+        echo "html_path=${APPSIZE_HTML}" >> "$GITHUB_OUTPUT"
+
+        cat "$MD_FILE" >> "$GITHUB_STEP_SUMMARY" || true
+
+    - name: Upload HTML treemap artifact
+      if: ${{ inputs.html-report != '' && inputs.upload-html-artifact == 'true' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.html-report }}
+        if-no-files-found: warn
+
+    - name: Post or update sticky PR comment
+      if: ${{ inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v7
+      env:
+        MD_PATH: ${{ steps.run-diff.outputs.markdown_path }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('node:fs');
+          const marker = '<!-- appsize-pr-comment -->';
+          const body = fs.readFileSync(process.env.MD_PATH, 'utf8');
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+
+          const comments = await github.paginate(github.rest.issues.listComments, {
+            owner,
+            repo,
+            issue_number,
+            per_page: 100,
+          });
+          const existing = comments.find((c) => c.body && c.body.includes(marker));
+
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: existing.id,
+              body,
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body,
+            });
+          }
+
+    - name: Enforce size budget
+      shell: bash
+      run: |
+        EXIT_CODE="${{ steps.run-diff.outputs.exit_code }}"
+        if [ "$EXIT_CODE" != "0" ]; then
+          echo "::error::appsize budget check failed (exit code ${EXIT_CODE})"
+          exit "$EXIT_CODE"
+        fi
