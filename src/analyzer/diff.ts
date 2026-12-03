@@ -22,6 +22,7 @@ import {
   type FileCategory,
   type FileDiffEntry,
   type FileEntryReport,
+  type Finding,
   type FrameworkDiffEntry,
   type Platform,
   type RenamedFileDiffEntry,
@@ -821,12 +822,51 @@ export function diffAnalyses(
   const dexPackageDiff = diffDexPackages(base, head);
   const abiDiff = diffAbis(base, head);
 
-  // Audit finding changes keyed by stable id
-  const baseIds = new Set(base.audit.findings.map((f) => f.id));
+  // Audit finding changes: brand-new rules plus new offending files added under pre-existing rules
+  const baseById = new Map(base.audit.findings.map((f) => [f.id, f]));
   const headIds = new Set(head.audit.findings.map((f) => f.id));
-  const newFindings = sortFindingsDeterministically(
-    head.audit.findings.filter((f) => !baseIds.has(f.id))
-  );
+  const renamedToOldPath = new Map(renamedFiles.map((r) => [r.toPath, r.fromPath]));
+  const rawNewFindings: Finding[] = [];
+
+  for (const headFinding of head.audit.findings) {
+    const baseFinding = baseById.get(headFinding.id);
+    if (!baseFinding) {
+      rawNewFindings.push(headFinding);
+      continue;
+    }
+    if (headFinding.files.length === 0) continue;
+
+    const basePaths = new Set(baseFinding.files.map((f) => f.path));
+    const addedOffendingFiles = headFinding.files.filter((file) => {
+      const oldPath = renamedToOldPath.get(file.path);
+      return !basePaths.has(file.path) && !(oldPath !== undefined && basePaths.has(oldPath));
+    });
+    if (addedOffendingFiles.length === 0) continue;
+
+    const addedDl = addedOffendingFiles.reduce((sum, f) => sum + f.downloadBytes, 0);
+    const addedInst = addedOffendingFiles.reduce((sum, f) => sum + f.installBytes, 0);
+    rawNewFindings.push({
+      ...headFinding,
+      title: `${headFinding.title} (+${addedOffendingFiles.length} new file${addedOffendingFiles.length === 1 ? '' : 's'})`,
+      files: addedOffendingFiles,
+      grossReclaimableDownloadBytes: addedDl,
+      grossReclaimableInstallBytes: addedInst,
+      netReclaimableDownloadBytes:
+        headFinding.netReclaimableDownloadBytes > 0
+          ? Math.min(addedDl, headFinding.netReclaimableDownloadBytes)
+          : 0,
+      netReclaimableInstallBytes:
+        headFinding.netReclaimableInstallBytes > 0
+          ? Math.min(addedInst, headFinding.netReclaimableInstallBytes)
+          : 0,
+      headlinePoints: Math.max(
+        0,
+        Number((headFinding.headlinePoints - baseFinding.headlinePoints).toFixed(2))
+      ),
+    });
+  }
+
+  const newFindings = sortFindingsDeterministically(rawNewFindings);
   const resolvedFindings = sortFindingsDeterministically(
     base.audit.findings.filter((f) => !headIds.has(f.id))
   );

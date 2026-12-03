@@ -139,4 +139,49 @@ describe('CLI commands & exit codes', () => {
     const bad = captureCli(['unknown-cmd']);
     expect(bad.code).toBe(2);
   });
+
+  it('flags newly added offending files under pre-existing rules and ignores pure renames', () => {
+    const baseIpa = createSyntheticIpa(path.join(tmpDir, 'perfile-base.ipa'), { bloated: true });
+    const base = analyzeBundle(baseIpa);
+    const existingFinding = base.audit.findings.find((f) => f.files.length > 0);
+    expect(existingFinding).toBeDefined();
+    const origFile = existingFinding!.files[0]!;
+
+    // Case 1: PR adds a brand-new offending file under an already-firing rule
+    const headAdded = structuredClone(base);
+    const headFindingAdded = headAdded.audit.findings.find((f) => f.id === existingFinding!.id)!;
+    headFindingAdded.files.push({
+      path: 'Assets/new-pr-hero.png',
+      downloadBytes: 180_000,
+      installBytes: 180_000,
+      detail: 'PNG',
+    });
+    headFindingAdded.netReclaimableDownloadBytes += 180_000;
+    headFindingAdded.netReclaimableInstallBytes += 180_000;
+
+    const diffAdded = diffAnalyses(base, headAdded);
+    const regression = diffAdded.newFindings.find((f) => f.id === existingFinding!.id);
+    expect(regression).toBeDefined();
+    expect(regression!.title).toContain('(+1 new file)');
+    expect(regression!.files.map((f) => f.path)).toEqual(['Assets/new-pr-hero.png']);
+    expect(regression!.netReclaimableDownloadBytes).toBe(180_000);
+
+    const md = renderDiffMarkdown(diffAdded);
+    expect(md).toContain('### New Regressions Introduced (1)');
+    expect(md).toContain('`Assets/new-pr-hero.png`');
+
+    // Case 2: PR only renames an existing offending file (same SHA-256)
+    const headRenamed = structuredClone(base);
+    const renamedEntry = headRenamed.files.find((f) => f.path === origFile.path);
+    if (renamedEntry) {
+      renamedEntry.path = 'Assets/renamed-existing.png';
+      const headFindingRenamed = headRenamed.audit.findings.find(
+        (f) => f.id === existingFinding!.id
+      )!;
+      headFindingRenamed.files[0]!.path = 'Assets/renamed-existing.png';
+
+      const diffRenamed = diffAnalyses(base, headRenamed);
+      expect(diffRenamed.newFindings.some((f) => f.id === existingFinding!.id)).toBe(false);
+    }
+  });
 });
