@@ -9,8 +9,17 @@ export { parseBinaryPlist, parsePlist, parseXmlPlist, type PlistValue } from './
 export { parseDexHeader } from './parsers/dex.js';
 export { extractAbiFromPath, parseElf } from './parsers/elf.js';
 export { isMachOBuffer, parseMachO } from './parsers/macho.js';
+export {
+  extractEntitlementEntries,
+  extractMobileProvisionXml,
+  parseMobileProvision,
+} from './parsers/mobileprovision.js';
 export { parseAndroidBundle, type ParsedAndroidBundle } from './parsers/android.js';
-export { parseIosBundle, type ParsedIosBundle } from './parsers/ios.js';
+export {
+  parseIosBundle,
+  type ParsedIosBundle,
+  type ParseIosBundleOptions,
+} from './parsers/ios.js';
 
 export { runAudit, type AuditContext } from './analyzer/audit.js';
 export { summarizeCategories } from './analyzer/categories.js';

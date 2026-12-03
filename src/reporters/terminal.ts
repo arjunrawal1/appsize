@@ -167,6 +167,17 @@ export function renderInspectTerminal(
     `  ${padRight(dlLabel, 25)} ${c.bold(padLeft(formatBytes(analysis.sizes.downloadSize), 12))}` +
       `    ${padRight('Raw Archive', 18)} ${padLeft(formatBytes(analysis.sizes.archiveSize), 12)}`
   );
+  if (
+    analysis.sizes.fairplayOverheadBytes &&
+    analysis.sizes.fairplayOverheadBytes > 0 &&
+    analysis.sizes.rawDownloadSize !== undefined
+  ) {
+    lines.push(
+      `  ${c.dim(
+        `  └ raw thinned: ${formatBytes(analysis.sizes.rawDownloadSize)} + FairPlay __TEXT est.: +${formatBytes(analysis.sizes.fairplayOverheadBytes)}`
+      )}`
+    );
+  }
   lines.push(
     `  ${padRight(inLabel, 25)} ${c.bold(padLeft(formatBytes(analysis.sizes.installSize), 12))}` +
       `    ${padRight('Size Health Score', 18)} ${scoreValue}`
@@ -228,11 +239,18 @@ export function renderInspectTerminal(
       lines.push(c.bold('Mach-O Binaries'));
       for (const bin of binaries.slice(0, 8)) {
         const archList = bin.architectures
-          .map((a) => (a.isSimulatorOrLegacy ? c.red(a.arch) : a.arch))
+          .map((a) => {
+            const label =
+              a.isSimulator && (a.arch === 'arm64' || a.arch === 'arm64e')
+                ? `${a.arch}-sim`
+                : a.arch;
+            return a.isSimulatorOrLegacy ? c.red(label) : label;
+          })
           .join(', ');
         const flags: string[] = [];
         if (bin.architectures.some((a) => a.isUnstripped)) flags.push(c.yellow('unstripped'));
         if (bin.architectures.some((a) => a.hasBitcode)) flags.push(c.red('bitcode'));
+        if (bin.architectures.some((a) => a.encryption?.isEncrypted)) flags.push(c.dim('encrypted'));
         const swiftBytes = bin.architectures[0]?.swiftMetadataSize ?? 0;
         if (swiftBytes > 0) flags.push(`swift-meta: ${formatBytes(swiftBytes)}`);
         lines.push(

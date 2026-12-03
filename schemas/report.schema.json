@@ -63,6 +63,8 @@
       "properties": {
         "archiveSize": { "type": "number", "minimum": 0 },
         "downloadSize": { "type": "number", "minimum": 0 },
+        "rawDownloadSize": { "type": "number", "minimum": 0 },
+        "fairplayOverheadBytes": { "type": "number", "minimum": 0 },
         "installSize": { "type": "number", "minimum": 0 },
         "totalCompressedSize": { "type": "number", "minimum": 0 },
         "totalUncompressedSize": { "type": "number", "minimum": 0 }
@@ -330,6 +332,54 @@
         }
       }
     },
+    "iosEntitlementEntry": {
+      "type": "object",
+      "required": ["key", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "type": "string" },
+        "value": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "number" },
+            { "type": "boolean" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        }
+      }
+    },
+    "provisioningProfileInfo": {
+      "type": "object",
+      "required": [
+        "path",
+        "profileType",
+        "provisionsAllDevices",
+        "provisionedDeviceCount",
+        "entitlements"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "name": { "type": "string" },
+        "uuid": { "type": "string" },
+        "profileType": {
+          "type": "string",
+          "enum": ["development", "ad-hoc", "app-store", "enterprise", "unknown"]
+        },
+        "teamId": { "type": "string" },
+        "teamName": { "type": "string" },
+        "appId": { "type": "string" },
+        "appIdName": { "type": "string" },
+        "creationDate": { "type": "string" },
+        "expirationDate": { "type": "string" },
+        "provisionsAllDevices": { "type": "boolean" },
+        "provisionedDeviceCount": { "type": "integer", "minimum": 0 },
+        "entitlements": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/iosEntitlementEntry" }
+        }
+      }
+    },
     "iosMetadata": {
       "type": "object",
       "required": [
@@ -342,6 +392,7 @@
         "estimatedArm64DownloadSize",
         "estimatedArm64InstallSize"
       ],
+      "additionalProperties": false,
       "properties": {
         "appName": { "type": "string" },
         "bundleId": { "type": "string" },
@@ -355,6 +406,20 @@
         "extensions": { "type": "array" },
         "assetsCars": { "type": "array" },
         "localizations": { "type": "array" },
+        "provisioningProfile": { "$ref": "#/$defs/provisioningProfileInfo" },
+        "isEncrypted": { "type": "boolean" },
+        "fairplayEstimateApplied": { "type": "boolean" },
+        "fairplayOverheadBytes": { "type": "number", "minimum": 0 },
+        "estimatedRawArm64DownloadSize": { "type": "number", "minimum": 0 },
+        "estimatedAssetsCarThinningSavings": {
+          "type": "object",
+          "required": ["downloadBytes", "installBytes"],
+          "additionalProperties": false,
+          "properties": {
+            "downloadBytes": { "type": "number", "minimum": 0 },
+            "installBytes": { "type": "number", "minimum": 0 }
+          }
+        },
         "estimatedArm64DownloadSize": { "type": "number", "minimum": 0 },
         "estimatedArm64InstallSize": { "type": "number", "minimum": 0 }
       }

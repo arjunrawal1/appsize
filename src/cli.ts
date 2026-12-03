@@ -111,6 +111,9 @@ Inspect & Shared Options:
   --min-score <0-100>            Fail (exit 1) if Size Health Score is below threshold
   --fail-on <error|warning|none> Minimum finding severity that fails with exit 1 (alias: --blocking)
   --warning-exit-code <code>     Custom exit code when warnings exist without blocking errors
+  --thin-for <arch>              Target device arch for thinning (arm64, arm64e, universal)
+  --fairplay-estimate            Model App Store FairPlay __TEXT encryption (default: enabled)
+  --no-fairplay-estimate         Disable FairPlay __TEXT encryption overhead modeling
   --no-color / --color           Force ANSI styling off or on
 
 Diff Options:
@@ -337,6 +340,8 @@ function runInspectCommand(args: string[], io: CliIo): number {
   let minScore: number | undefined;
   let failOn: FailOnLevel | undefined;
   let warningExitCode: number | undefined;
+  let fairplayEstimate: boolean | undefined;
+  let thinFor: string | undefined;
   const categories: Pillar[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -374,6 +379,15 @@ function runInspectCommand(args: string[], io: CliIo): number {
       color = false;
     } else if (arg === '--color') {
       color = true;
+    } else if (arg === '--fairplay-estimate') {
+      fairplayEstimate = true;
+    } else if (arg === '--no-fairplay-estimate') {
+      fairplayEstimate = false;
+    } else if (arg === '--thin-for') {
+      thinFor = parseRequiredValue(args, i, '--thin-for');
+      i += 1;
+    } else if (arg.startsWith('--thin-for=')) {
+      thinFor = arg.slice('--thin-for='.length);
     } else if (arg === '--html') {
       const { value, consumed } = parseOptionalValue(args, i, 'appsize-report.html');
       htmlPath = value;
@@ -450,6 +464,8 @@ function runInspectCommand(args: string[], io: CliIo): number {
     categoriesFilter: categories.length > 0 ? categories : undefined,
     noWarnings: noWarnings || !config.warnings,
     includeAccepted: includeAccepted ?? config.surfaces.cli.includeAccepted,
+    fairplayEstimate,
+    thinFor,
   });
 
   const cliBudgetOverrides = parseBudgetFlags({
@@ -550,6 +566,8 @@ function runDiffCommand(args: string[], io: CliIo): number {
   let minScore: number | undefined;
   let failOn: FailOnLevel | undefined;
   let warningExitCode: number | undefined;
+  let fairplayEstimate: boolean | undefined;
+  let thinFor: string | undefined;
   let color: boolean | undefined;
   const categories: Pillar[] = [];
 
@@ -591,6 +609,15 @@ function runDiffCommand(args: string[], io: CliIo): number {
       color = false;
     } else if (arg === '--color') {
       color = true;
+    } else if (arg === '--fairplay-estimate') {
+      fairplayEstimate = true;
+    } else if (arg === '--no-fairplay-estimate') {
+      fairplayEstimate = false;
+    } else if (arg === '--thin-for') {
+      thinFor = parseRequiredValue(args, i, '--thin-for');
+      i += 1;
+    } else if (arg.startsWith('--thin-for=')) {
+      thinFor = arg.slice('--thin-for='.length);
     } else if (arg === '--html') {
       const { value, consumed } = parseOptionalValue(args, i, 'appsize-diff.html');
       htmlPath = value;
@@ -676,6 +703,8 @@ function runDiffCommand(args: string[], io: CliIo): number {
     categoriesFilter: categories.length > 0 ? categories : undefined,
     noWarnings: noWarnings || !config.warnings,
     includeAccepted: includeAccepted ?? config.surfaces.cli.includeAccepted,
+    fairplayEstimate,
+    thinFor,
   };
 
   const base = loadAnalysisOrBundle(path.resolve(cwd, positionals[0]!), analyzeOpts);

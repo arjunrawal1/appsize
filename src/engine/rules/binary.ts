@@ -42,17 +42,21 @@ export const unusedMachOSlicesRule: Rule = {
 
       const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
       for (const slice of unused) {
-        archNames.add(slice.arch);
+        const label =
+          slice.isSimulator && (slice.arch === 'arm64' || slice.arch === 'arm64e')
+            ? `${slice.arch}-simulator`
+            : slice.arch;
+        archNames.add(label);
         const dl = Math.round(slice.size * ratio);
         files.push({
           path: bin.path,
           downloadBytes: dl,
           installBytes: slice.size,
-          detail: `slice: ${slice.arch}`,
+          detail: slice.platform ? `slice: ${slice.arch} (${slice.platform})` : `slice: ${slice.arch}`,
         });
         claims.push({
           filePath: bin.path,
-          region: `slice:${slice.arch}`,
+          region: `slice:${label}:${slice.offset}`,
           downloadBytes: dl,
           installBytes: slice.size,
         });

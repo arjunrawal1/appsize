@@ -30,9 +30,20 @@ describe('iOS bundle analysis (.ipa and .xcarchive)', () => {
     expect(result.ios?.assetsCars[0]?.bomValid).toBe(true);
     expect(result.ios?.extensions).toHaveLength(1);
 
-    // Thinned arm64 size should be smaller than total raw entries because of x86_64 slice
-    expect(result.sizes.downloadSize).toBeLessThan(result.sizes.totalCompressedSize);
+    // Raw thinned arm64 size should be smaller than total raw entries because of x86_64 slice;
+    // FairPlay estimate models __TEXT encryption overhead on top of rawDownloadSize.
+    expect(result.sizes.rawDownloadSize).toBeDefined();
+    expect(result.sizes.rawDownloadSize!).toBeLessThan(result.sizes.totalCompressedSize);
+    expect(result.sizes.fairplayOverheadBytes).toBeGreaterThan(0);
+    expect(result.sizes.downloadSize).toBe(
+      result.sizes.rawDownloadSize! + result.sizes.fairplayOverheadBytes!
+    );
     expect(result.sizes.installSize).toBeLessThan(result.sizes.totalUncompressedSize);
+
+    const noFairplay = analyzeBundle(ipaPath, { fairplayEstimate: false });
+    expect(noFairplay.sizes.fairplayOverheadBytes).toBe(0);
+    expect(noFairplay.sizes.downloadSize).toBe(noFairplay.sizes.rawDownloadSize);
+    expect(noFairplay.sizes.downloadSize).toBeLessThan(noFairplay.sizes.totalCompressedSize);
 
     const ruleIds = new Set(result.audit.findings.map((f) => f.ruleId));
     expect(ruleIds.has('binary/unused-macho-slices')).toBe(true);
@@ -47,7 +58,9 @@ describe('iOS bundle analysis (.ipa and .xcarchive)', () => {
     expect(ruleIds.has('binary/swift-reflection-metadata')).toBe(true);
 
     expect(result.audit.score).not.toBeNull();
-    expect(result.audit.score!).toBeLessThan(65);
+    expect(result.audit.score!).toBeLessThan(70);
+    expect(result.audit.band).toBe('Poor');
+    expect(noFairplay.audit.score!).toBeLessThan(65);
     expect(result.audit.totalReclaimableBytes).toBeGreaterThan(0);
     // Non-double-counting invariant
     const netSum = result.audit.findings.reduce((s, f) => s + f.netReclaimableDownloadBytes, 0);

@@ -22,6 +22,8 @@ export interface AnalyzeBundleOptions {
   categoriesFilter?: readonly Pillar[];
   noWarnings?: boolean;
   includeAccepted?: boolean;
+  fairplayEstimate?: boolean;
+  thinFor?: string;
   now?: Date;
 }
 
@@ -78,8 +80,15 @@ export function analyzeBundle(
     const { platform, format } = detectFormat(resolved, reader);
 
     if (platform === 'ios') {
-      const parsed = parseIosBundle(reader, format);
+      const fairplayEstimate = options.fairplayEstimate ?? options.config?.fairplayEstimate ?? true;
+      const parsed = parseIosBundle(reader, format, {
+        fairplayEstimate,
+        thinFor: options.thinFor,
+        skippedChecks,
+      });
       const downloadSize = parsed.ios.estimatedArm64DownloadSize;
+      const rawDownloadSize = parsed.ios.estimatedRawArm64DownloadSize ?? downloadSize;
+      const fairplayOverheadBytes = parsed.ios.fairplayOverheadBytes ?? 0;
       const installSize = parsed.ios.estimatedArm64InstallSize;
 
       const audit = runAudit({
@@ -132,6 +141,8 @@ export function analyzeBundle(
         sizes: {
           archiveSize: reader.archiveFileSize,
           downloadSize,
+          rawDownloadSize,
+          fairplayOverheadBytes,
           installSize,
           totalCompressedSize: parsed.totalCompressed,
           totalUncompressedSize: parsed.totalUncompressed,

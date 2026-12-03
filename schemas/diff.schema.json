@@ -55,6 +55,8 @@
           "properties": {
             "archiveSize": { "type": "number", "minimum": 0 },
             "downloadSize": { "type": "number", "minimum": 0 },
+            "rawDownloadSize": { "type": "number", "minimum": 0 },
+            "fairplayOverheadBytes": { "type": "number", "minimum": 0 },
             "installSize": { "type": "number", "minimum": 0 },
             "totalCompressedSize": { "type": "number", "minimum": 0 },
             "totalUncompressedSize": { "type": "number", "minimum": 0 }

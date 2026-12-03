@@ -85,6 +85,11 @@ export interface MachOSwiftSectionInfo {
   size: number;
 }
 
+export interface MachOObjCSectionInfo {
+  name: string;
+  size: number;
+}
+
 export interface MachOSegmentInfo {
   name: string;
   vmSize: number;
@@ -92,19 +97,64 @@ export interface MachOSegmentInfo {
   sections: MachOSectionInfo[];
 }
 
+export type MachOLinkedLibraryKind = 'load' | 'weak' | 'reexport' | 'lazy';
+
+export interface MachOLinkedLibrary {
+  path: string;
+  kind: MachOLinkedLibraryKind;
+}
+
+export interface MachOEncryptionInfo {
+  cryptId: number;
+  cryptOffset: number;
+  cryptSize: number;
+  isEncrypted: boolean;
+}
+
+export type IosEntitlementValue = string | number | boolean | string[];
+
+export interface IosEntitlementEntry {
+  key: string;
+  value: IosEntitlementValue;
+}
+
+export interface MachOCodeSignatureInfo {
+  offset: number;
+  size: number;
+  hasEntitlements: boolean;
+  entitlements: IosEntitlementEntry[];
+}
+
+export interface MachOSectionBuckets {
+  codeBytes: number;
+  constAndCStringBytes: number;
+  swiftMetadataBytes: number;
+  objcMetadataBytes: number;
+  linkeditBytes: number;
+  bitcodeBytes: number;
+  otherBytes: number;
+}
+
 export interface MachOArchInfo {
   arch: string;
   cpuType: number;
   cpuSubtype: number;
+  fileType?: number;
   offset: number;
   size: number;
   is64Bit: boolean;
+  platform?: string;
+  platformId?: number;
+  minOsVersion?: string;
+  sdkVersion?: string;
+  isSimulator?: boolean;
   isSimulatorOrLegacy: boolean;
   segments: MachOSegmentInfo[];
   hasSymtab: boolean;
   symbolCount: number;
   localSymbolCount: number;
   debugSymbolCount: number;
+  externalSymbolCount?: number;
   stringTableSize: number;
   isUnstripped: boolean;
   estimatedStripSavings: number;
@@ -112,6 +162,16 @@ export interface MachOArchInfo {
   bitcodeSize: number;
   swiftMetadataSize: number;
   swiftSections: MachOSwiftSectionInfo[];
+  objcMetadataSize?: number;
+  objcSections?: MachOObjCSectionInfo[];
+  sectionBuckets?: MachOSectionBuckets;
+  linkedLibraries?: MachOLinkedLibrary[];
+  rpaths?: string[];
+  encryption?: MachOEncryptionInfo;
+  encryptedTextBytes?: number;
+  codeSignature?: MachOCodeSignatureInfo;
+  functionCount?: number;
+  functionStartsSize?: number;
 }
 
 export interface MachOBinaryInfo {
@@ -122,9 +182,61 @@ export interface MachOBinaryInfo {
   architectures: MachOArchInfo[];
 }
 
+export type AssetsCarIdiom =
+  | 'universal'
+  | 'phone'
+  | 'pad'
+  | 'tv'
+  | 'car'
+  | 'watch'
+  | 'marketing'
+  | 'mac'
+  | 'unknown';
+
+export type AssetsCarThinningBucket =
+  | 'universal'
+  | 'iphone-2x'
+  | 'iphone-3x'
+  | 'ipad'
+  | 'watch'
+  | 'tv'
+  | 'mac'
+  | '1x-legacy';
+
 export interface AssetsCarRendition {
   name: string;
   size?: number;
+  compressedPayloadSize?: number;
+  uncompressedPayloadSize?: number;
+  scale?: number;
+  idiom?: AssetsCarIdiom;
+  appearance?: string;
+  gamut?: string;
+  width?: number;
+  height?: number;
+  pixelFormat?: string;
+  encoding?: string;
+  layout?: number;
+  thinningBucket?: AssetsCarThinningBucket;
+}
+
+export interface AssetsCarBreakdownEntry {
+  key: string;
+  count: number;
+  bytes: number;
+}
+
+export interface AssetsCarHeaderInfo {
+  coreUiVersion: number;
+  storageVersion: number;
+  schemaVersion: number;
+  renditionCount: number;
+  mainVersionString?: string;
+  versionString?: string;
+  authoringTool?: string;
+  deploymentPlatform?: string;
+  deploymentPlatformVersion?: string;
+  thinningArguments?: string;
 }
 
 export interface AssetsCarInfo {
@@ -134,8 +246,40 @@ export interface AssetsCarInfo {
   bomValid: boolean;
   blockCount: number;
   renditionCount: number;
+  parsedRenditionCount?: number;
+  unparsedRenditionCount?: number;
+  totalRenditionPayloadBytes?: number;
+  catalogOverheadBytes?: number;
+  header?: AssetsCarHeaderInfo;
   namedAssets: AssetsCarRendition[];
+  byPixelFormat?: AssetsCarBreakdownEntry[];
+  byEncoding?: AssetsCarBreakdownEntry[];
+  byScale?: AssetsCarBreakdownEntry[];
+  byIdiom?: AssetsCarBreakdownEntry[];
   parseNote?: string;
+}
+
+export type ProvisioningProfileType =
+  | 'development'
+  | 'ad-hoc'
+  | 'app-store'
+  | 'enterprise'
+  | 'unknown';
+
+export interface ProvisioningProfileInfo {
+  path: string;
+  name?: string;
+  uuid?: string;
+  profileType: ProvisioningProfileType;
+  teamId?: string;
+  teamName?: string;
+  appId?: string;
+  appIdName?: string;
+  creationDate?: string;
+  expirationDate?: string;
+  provisionsAllDevices: boolean;
+  provisionedDeviceCount: number;
+  entitlements: IosEntitlementEntry[];
 }
 
 export interface IosFrameworkInfo {
@@ -160,6 +304,11 @@ export interface IosLocalizationInfo {
   fileCount: number;
 }
 
+export interface IosAssetsCarThinningSavings {
+  downloadBytes: number;
+  installBytes: number;
+}
+
 export interface IosMetadata {
   appName?: string;
   bundleId?: string;
@@ -173,6 +322,12 @@ export interface IosMetadata {
   extensions: IosExtensionInfo[];
   assetsCars: AssetsCarInfo[];
   localizations: IosLocalizationInfo[];
+  provisioningProfile?: ProvisioningProfileInfo;
+  isEncrypted?: boolean;
+  fairplayEstimateApplied?: boolean;
+  fairplayOverheadBytes?: number;
+  estimatedRawArm64DownloadSize?: number;
+  estimatedAssetsCarThinningSavings?: IosAssetsCarThinningSavings;
   estimatedArm64DownloadSize: number;
   estimatedArm64InstallSize: number;
 }
@@ -348,6 +503,8 @@ export interface AuditReport {
 export interface BundleSizes {
   archiveSize: number;
   downloadSize: number;
+  rawDownloadSize?: number;
+  fairplayOverheadBytes?: number;
   installSize: number;
   totalCompressedSize: number;
   totalUncompressedSize: number;
