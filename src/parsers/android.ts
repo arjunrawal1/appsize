@@ -32,6 +32,19 @@ function classifyAndroidEntry(entryPath: string): FileCategory {
   const lower = entryPath.toLowerCase();
   const ext = path.extname(lower);
 
+  // Play Console upload metadata in AABs (e.g., proguard.map, native debug symbols, baseline profiles)
+  // is stripped by Google Play and never delivered to user devices.
+  if (lower.startsWith('bundle-metadata/')) {
+    return 'metadata';
+  }
+  // R8-obfuscated Java ServiceLoader descriptors (e.g., META-INF/services/n4.a) are not static archives.
+  if (
+    lower.startsWith('meta-inf/services/') ||
+    /^[^/]+\/root\/meta-inf\/services\//.test(lower)
+  ) {
+    return 'metadata';
+  }
+
   if (DEBUG_EXTS.has(ext) || lower.endsWith('.js.map') || lower.endsWith('.hbc.map')) {
     return 'debug';
   }
@@ -104,6 +117,8 @@ export function parseAndroidBundle(
 
   let totalCompressed = 0;
   let totalUncompressed = 0;
+  let bundleMetadataCompressed = 0;
+  let bundleMetadataUncompressed = 0;
 
   for (const entry of reader.entries) {
     const p = entry.path;
@@ -112,6 +127,10 @@ export function parseAndroidBundle(
 
     totalCompressed += entry.compressedSize;
     totalUncompressed += entry.uncompressedSize;
+    if (format === 'aab' && lower.startsWith('bundle-metadata/')) {
+      bundleMetadataCompressed += entry.compressedSize;
+      bundleMetadataUncompressed += entry.uncompressedSize;
+    }
 
     files.push({
       path: p,
@@ -295,15 +314,20 @@ export function parseAndroidBundle(
     }
   }
 
-  // For AAB, Google Play splits APKs per ABI automatically unless BundleConfig disables ABI splits;
+  // For AAB, Google Play strips BUNDLE-METADATA/** (upload-only metadata such as proguard.map)
+  // and splits APKs per ABI automatically unless BundleConfig disables ABI splits;
   // for APK, every user downloads all ABIs.
   const canSplitAbi = format === 'aab' && bundleConfig?.abiSplitEnabled !== false;
+  const userDownloadBase =
+    format === 'aab' ? Math.max(0, totalCompressed - bundleMetadataCompressed) : totalCompressed;
+  const userInstallBase =
+    format === 'aab' ? Math.max(0, totalUncompressed - bundleMetadataUncompressed) : totalUncompressed;
   const estimatedPrimaryAbiDownloadSize = canSplitAbi
-    ? Math.max(0, totalCompressed - nonPrimaryAbiCompressed)
-    : totalCompressed;
+    ? Math.max(0, userDownloadBase - nonPrimaryAbiCompressed)
+    : userDownloadBase;
   const estimatedPrimaryAbiInstallSize = canSplitAbi
-    ? Math.max(0, totalUncompressed - nonPrimaryAbiUncompressed)
-    : totalUncompressed;
+    ? Math.max(0, userInstallBase - nonPrimaryAbiUncompressed)
+    : userInstallBase;
 
   const sortedDexFiles = dexFiles.sort(
     (a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)

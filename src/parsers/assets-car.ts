@@ -298,7 +298,8 @@ function computeThinningBucket(
   width: number,
   height: number,
   pixelFormat: string,
-  encoding: string
+  encoding: string,
+  name?: string
 ): AssetsCarThinningBucket {
   if (idiom === 'pad') return 'ipad';
   if (idiom === 'watch') return 'watch';
@@ -311,15 +312,27 @@ function computeThinningBucket(
     pixelFormat === 'DATA' ||
     encoding === 'PDF' ||
     encoding === 'SVG' ||
-    encoding === 'COLOR';
+    encoding === 'COLOR' ||
+    encoding === 'MULTISIZED';
 
-  if (isVectorOrData || (width === 0 && height === 0)) {
+  if (isVectorOrData) {
+    return 'universal';
+  }
+
+  // Scale-specific bitmaps/JPEGs/HEIFs thin by scale even when JPEG/HEIF headers report 0x0 dimensions
+  if (scale === 2) return 'iphone-2x';
+  if (scale >= 3) return 'iphone-3x';
+
+  if (width === 0 && height === 0) {
+    return 'universal';
+  }
+
+  // Single-scale 1024x1024 AppIcon / marketing icons are not legacy @1x bitmap slots
+  if (scale === 1 && name && /^appicon/i.test(name) && width >= 1024 && height >= 1024) {
     return 'universal';
   }
 
   if (scale === 1) return '1x-legacy';
-  if (scale === 2) return 'iphone-2x';
-  if (scale >= 3) return 'iphone-3x';
   return 'universal';
 }
 
@@ -569,15 +582,45 @@ export function parseAssetsCar(
       const height = valBuf.readUInt32LE(16);
       const rawScaleFactor = valBuf.readUInt32LE(20);
       const pixelFormat = decodePixelFormat(valBuf.subarray(24, 28), isLittleEndianTag);
-      const layout = valBuf.readUInt16LE(32);
 
-      const csiName = sanitizeAssetName(valBuf.subarray(36, 164));
+      // Detect real Apple CoreUI csiheader (184+ bytes: modtime@32, layout@36, name@40..168,
+      // infolistLength@168, bitmapCount@172, bitmapList@176) vs compact 180-byte synthetic layout
+      const CHUNK_TAGS = new Set([
+        'MLEC',
+        'CELM',
+        'DWAR',
+        'RAWD',
+        'KCLC',
+        'CLCK',
+        'RLOC',
+        'COLR',
+        'SISM',
+        'MSIS',
+      ]);
+      const isStandardAppleCsi = (() => {
+        if (valBuf.length < 184) return false;
+        const stdInfoLen = valBuf.readUInt32LE(168);
+        const stdBmpCnt = valBuf.readUInt32LE(172);
+        if (stdBmpCnt < 1 || stdBmpCnt > 1024) return false;
+        const stdDataOff = 176 + (stdBmpCnt + 1) * 4 + stdInfoLen;
+        if (stdDataOff + 4 > valBuf.length) return false;
+        const stdTag = valBuf.subarray(stdDataOff, stdDataOff + 4).toString('ascii');
+        return CHUNK_TAGS.has(stdTag);
+      })();
+
+      const layout = isStandardAppleCsi ? valBuf.readUInt16LE(36) : valBuf.readUInt16LE(32);
+      const csiName = isStandardAppleCsi
+        ? sanitizeAssetName(valBuf.subarray(40, 168))
+        : sanitizeAssetName(valBuf.subarray(36, 164));
       const keyIdentifier = keyAttrs.get(ATTR_IDENTIFIER);
       const facetName =
         keyIdentifier !== undefined ? identifierToFacetName.get(keyIdentifier) : undefined;
-      const name = csiName ?? facetName ?? `rendition-${fallbackIndex}`;
+      // Prefer FACETKEYS asset name (matching assetutil `Name`) when both exist so sibling
+      // renditions (e.g., HeroBanner@1x/@2x/@3x or VectorLogo) group under the same asset name
+      const name = facetName ?? csiName ?? `rendition-${fallbackIndex}`;
       seenFacetNames.add(name);
       if (facetName) seenFacetNames.add(facetName);
+      if (csiName) seenFacetNames.add(csiName);
 
       // Scale resolution: CSI scaleFactor (usually 100/200/300) > KEYFORMAT Scale > default 1
       let scale = 1;
@@ -598,18 +641,26 @@ export function parseAssetsCar(
         appearanceId !== undefined ? appearanceIdToName.get(appearanceId) : undefined;
       const gamut = decodeGamut(keyAttrs.get(ATTR_GAMUT));
 
-      // Parse TLV list and payload chunk (MLEC/CELM, DWAR/RAWD, KCLC/CLCK)
+      // Parse TLV list and payload chunk (MLEC/CELM, DWAR/RAWD, RLOC/COLR, SISM/MSIS, KCLC/CLCK)
       let uti: string | undefined;
       let encoding = 'UNKNOWN';
-      let compressedPayloadSize = Math.max(0, valBuf.length - 164);
+      let compressedPayloadSize = Math.max(0, valBuf.length - (isStandardAppleCsi ? 176 : 164));
 
       if (valBuf.length >= 172) {
-        const infolistLength = valBuf.readUInt32LE(164);
-        const bitmapCount = valBuf.readUInt32LE(168);
+        const infolistLength = isStandardAppleCsi
+          ? valBuf.readUInt32LE(168)
+          : valBuf.readUInt32LE(164);
+        const bitmapCount = isStandardAppleCsi
+          ? valBuf.readUInt32LE(172)
+          : valBuf.readUInt32LE(168);
 
-        let tlvStart = 172;
-        if (bitmapCount > 0 && bitmapCount <= 1024 && 172 + (bitmapCount + 1) * 4 <= valBuf.length) {
-          tlvStart = 172 + (bitmapCount + 1) * 4;
+        let tlvStart = isStandardAppleCsi ? 176 : 172;
+        if (
+          bitmapCount > 0 &&
+          bitmapCount <= 1024 &&
+          tlvStart + (bitmapCount + 1) * 4 <= valBuf.length
+        ) {
+          tlvStart = tlvStart + (bitmapCount + 1) * 4;
         }
 
         const tlvEnd = Math.min(valBuf.length, tlvStart + infolistLength);
@@ -629,16 +680,9 @@ export function parseAssetsCar(
         const locateChunk = (start: number): { offset: number; tag: string } | null => {
           const candidates = [start, start - 4, start + 4];
           for (const off of candidates) {
-            if (off < 164 || off + 12 > valBuf.length) continue;
+            if (off < 164 || off + 4 > valBuf.length) continue;
             const t = valBuf.subarray(off, off + 4).toString('ascii');
-            if (
-              t === 'MLEC' ||
-              t === 'CELM' ||
-              t === 'DWAR' ||
-              t === 'RAWD' ||
-              t === 'KCLC' ||
-              t === 'CLCK'
-            ) {
+            if (CHUNK_TAGS.has(t)) {
               return { offset: off, tag: t };
             }
           }
@@ -651,15 +695,26 @@ export function parseAssetsCar(
           const chunkTag = foundChunk.tag;
           const chunkRemaining = Math.max(0, valBuf.length - chunkOff);
           if (chunkTag === 'MLEC' || chunkTag === 'CELM') {
-            const encCode = valBuf.readUInt16LE(chunkOff + 6);
-            const declaredLen = valBuf.readUInt32LE(chunkOff + 8);
-            encoding = decodeCelmEncoding(encCode);
-            compressedPayloadSize =
-              declaredLen > 0 && chunkOff + 12 + declaredLen <= valBuf.length
-                ? declaredLen
-                : Math.max(0, chunkRemaining - 12);
+            if (isStandardAppleCsi && chunkRemaining >= 16) {
+              // Apple CoreUI csibitmap: tag(4), flags(u32), compressionType(u32), lengthOrChunkCount(u32)
+              const encCode = valBuf.readUInt32LE(chunkOff + 8);
+              const declaredLen = valBuf.readUInt32LE(chunkOff + 12);
+              encoding = decodeCelmEncoding(encCode);
+              compressedPayloadSize =
+                declaredLen > 0 && chunkOff + 16 + declaredLen === valBuf.length
+                  ? declaredLen
+                  : Math.max(0, chunkRemaining - 16);
+            } else if (chunkRemaining >= 12) {
+              const encCode = valBuf.readUInt16LE(chunkOff + 6);
+              const declaredLen = valBuf.readUInt32LE(chunkOff + 8);
+              encoding = decodeCelmEncoding(encCode);
+              compressedPayloadSize =
+                declaredLen > 0 && chunkOff + 12 + declaredLen <= valBuf.length
+                  ? declaredLen
+                  : Math.max(0, chunkRemaining - 12);
+            }
           } else if (chunkTag === 'DWAR' || chunkTag === 'RAWD') {
-            const declaredLen = valBuf.readUInt32LE(chunkOff + 8);
+            const declaredLen = chunkRemaining >= 12 ? valBuf.readUInt32LE(chunkOff + 8) : 0;
             const payloadLen =
               declaredLen > 0 && chunkOff + 12 + declaredLen <= valBuf.length
                 ? declaredLen
@@ -670,6 +725,9 @@ export function parseAssetsCar(
               pixelFormat,
               uti
             );
+          } else if (chunkTag === 'SISM' || chunkTag === 'MSIS') {
+            encoding = 'MULTISIZED';
+            compressedPayloadSize = Math.max(0, chunkRemaining - 4);
           } else {
             encoding = 'COLOR';
             compressedPayloadSize = Math.max(0, chunkRemaining - 4);
@@ -699,7 +757,8 @@ export function parseAssetsCar(
         width,
         height,
         pixelFormat,
-        encoding
+        encoding,
+        name
       );
 
       totalRenditionPayloadBytes += compressedPayloadSize;

@@ -127,9 +127,9 @@ export const embeddedBitcodeRule: Rule = {
 
       const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
       const surviving = bin.architectures.filter((a) => !a.isSimulatorOrLegacy);
-      const inspected = surviving.length > 0 ? surviving : bin.architectures.slice(0, 1);
+      if (surviving.length === 0) continue;
 
-      const bitcode = inspected.reduce((sum, a) => sum + (a.hasBitcode ? a.bitcodeSize : 0), 0);
+      const bitcode = surviving.reduce((sum, a) => sum + (a.hasBitcode ? a.bitcodeSize : 0), 0);
       if (bitcode > 0) {
         const clampedInstall = Math.min(bin.totalSize, bitcode);
         const dl = Math.min(bin.compressedSize, Math.round(clampedInstall * ratio));
@@ -380,12 +380,12 @@ export const unstrippedMachORule: Rule = {
 
       const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
       const surviving = bin.architectures.filter((a) => !a.isSimulatorOrLegacy);
-      const inspected = surviving.length > 0 ? surviving : bin.architectures.slice(0, 1);
+      if (surviving.length === 0) continue;
 
       let binSavings = 0;
       let binLocal = 0;
       let binDebug = 0;
-      for (const arch of inspected) {
+      for (const arch of surviving) {
         if (arch.isUnstripped && arch.estimatedStripSavings > 0) {
           binSavings += arch.estimatedStripSavings;
           binLocal += arch.localSymbolCount;
@@ -478,8 +478,7 @@ export const swiftReflectionMetadataRule: Rule = {
       const ratio = bin.totalSize > 0 ? bin.compressedSize / bin.totalSize : 1;
       const slice =
         bin.architectures.find((a) => !a.isSimulatorOrLegacy && (a.arch === 'arm64' || a.arch === 'arm64e')) ??
-        bin.architectures.find((a) => !a.isSimulatorOrLegacy) ??
-        bin.architectures[0];
+        bin.architectures.find((a) => !a.isSimulatorOrLegacy);
 
       if (slice && slice.swiftMetadataSize >= 64 * 1024) {
         const clampedInstall = Math.min(slice.size, slice.swiftMetadataSize);
@@ -637,13 +636,13 @@ export const unobfuscatedDexRule: Rule = {
     const totalUncompressed = eligibleDex.reduce((s, d) => s + d.fileSize, 0);
     if (totalUncompressed < UNOBFUSCATED_DEX_MIN_BYTES) return null;
 
-    // If any major DEX file is already obfuscated, R8 is enabled (do not false-positive)
-    const anyObfuscated = eligibleDex.some((d) => d.likelyObfuscated === true);
-    if (anyObfuscated) return null;
-
     const totalClasses = eligibleDex.reduce((s, d) => s + d.classDefsSize, 0);
     const totalObfuscated = eligibleDex.reduce((s, d) => s + (d.obfuscatedClassCount ?? 0), 0);
     const avgRatio = totalClasses > 0 ? Number((totalObfuscated / totalClasses).toFixed(4)) : 0;
+
+    // Require overall weighted obfuscation across DEX files to be low (prevents small
+    // secondary DEX files from either masking an unshrunk primary DEX or false-positiving)
+    if (avgRatio >= 0.2) return null;
 
     const files: FindingFile[] = [];
     const claims: ByteClaimRequest[] = [];

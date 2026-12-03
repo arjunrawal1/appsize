@@ -88,13 +88,29 @@ function isObfuscatedClassName(className: string): { eligible: boolean; obfuscat
   const simpleFull = lastDot >= 0 ? className.slice(lastDot + 1) : className;
   const outerName = simpleFull.split('$')[0] ?? simpleFull;
 
-  // Exclude Android R / BuildConfig generated classes from obfuscation heuristics
+  // Exclude Android R / BuildConfig generated classes and Core Library Desugaring (`j$.*`)
   if (outerName === 'R' || outerName === 'BuildConfig' || outerName.length === 0) {
     return { eligible: false, obfuscated: false };
+  }
+  if (lastDot > 0) {
+    const firstPkg = className.slice(0, className.indexOf('.'));
+    if (firstPkg === 'j$') {
+      return { eligible: false, obfuscated: false };
+    }
   }
 
   // Short 1-2 character class names (e.g. a, b, a0, C1) strongly indicate R8/ProGuard renaming
   if (outerName.length <= 2) {
+    return { eligible: true, obfuscated: true };
+  }
+
+  // R8 `-repackageclasses ''` moves obfuscated classes into the default (root) package using
+  // 2-4 char lowercase/alphanumeric names once class counts exceed ~2,700 (e.g. `a00`, `fz5`, `ot3`)
+  if (
+    lastDot < 0 &&
+    ((outerName.length <= 4 && /^[a-z][a-z0-9]{1,3}$/.test(outerName)) ||
+      /^[a-zA-Z]{1,2}\d+$/.test(outerName))
+  ) {
     return { eligible: true, obfuscated: true };
   }
 

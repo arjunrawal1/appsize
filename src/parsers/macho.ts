@@ -332,6 +332,7 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
   let textSegmentFileSize = 0;
 
   let hasSymtab = false;
+  let nlistParsed = false;
   let symbolCount = 0;
   let localSymbolCount = 0;
   let debugSymbolCount = 0;
@@ -453,6 +454,7 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
       hasSymtab = true;
       const symoff = readU32(cursor + 8);
       const nsyms = readU32(cursor + 12);
+      const stroff = readU32(cursor + 16);
       const strsize = readU32(cursor + 20);
       symbolCount = nsyms;
       stringTableSize = strsize;
@@ -460,11 +462,26 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
       const nlistSize = is64Bit ? 16 : 12;
       const symAbsStart = sliceOffset + symoff;
       const symAbsEnd = symAbsStart + nsyms * nlistSize;
+      const strAbsStart = sliceOffset + stroff;
+      const sliceEnd = Math.min(buf.length, sliceOffset + sliceSize);
 
-      if (nsyms > 0 && symoff > 0 && symAbsEnd <= Math.min(buf.length, sliceOffset + sliceSize)) {
+      if (nsyms > 0 && symoff > 0 && symAbsEnd <= sliceEnd) {
+        nlistParsed = true;
         for (let s = 0; s < nsyms; s++) {
-          const nType = buf.readUInt8(symAbsStart + s * nlistSize + 4);
+          const entryOff = symAbsStart + s * nlistSize;
+          const nType = buf.readUInt8(entryOff + 4);
           if ((nType & 0xe0) !== 0) {
+            // Apple's `strip` tool leaves a single N_OPT (0x3c) sentinel named `radr://5614542`
+            // in every stripped Mach-O binary; do not treat it as unstripped debug info.
+            if (nType === 0x3c && stroff > 0) {
+              const nStrx = readU32(entryOff);
+              if (nStrx > 0 && nStrx < strsize && strAbsStart + nStrx < sliceEnd) {
+                const symName = readNullTerminated(buf, strAbsStart + nStrx, 32);
+                if (symName.startsWith('radr://')) {
+                  continue;
+                }
+              }
+            }
             debugSymbolCount++;
           } else if ((nType & 0x01) !== 0) {
             externalSymbolCount++;
@@ -580,11 +597,11 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
     cursor += cmdsize;
   }
 
-  // Fallback symbol counts from LC_DYSYMTAB if nlist body was not readable
-  if (localSymbolCount === 0 && dysymtabLocalCount !== undefined && dysymtabLocalCount > 0) {
+  // Fallback symbol counts from LC_DYSYMTAB only if nlist body was not readable
+  if (!nlistParsed && localSymbolCount === 0 && dysymtabLocalCount !== undefined && dysymtabLocalCount > 0) {
     localSymbolCount = dysymtabLocalCount;
   }
-  if (externalSymbolCount === 0 && dysymtabExtCount !== undefined && dysymtabExtCount > 0) {
+  if (!nlistParsed && externalSymbolCount === 0 && dysymtabExtCount !== undefined && dysymtabExtCount > 0) {
     externalSymbolCount = dysymtabExtCount;
   }
 

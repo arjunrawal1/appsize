@@ -417,6 +417,11 @@ export const heavyThirdPartySdkRule: Rule = {
       const dexRatio = totalDexUncomp > 0 ? totalDexComp / totalDexUncomp : 0.45;
 
       const heavy = ctx.android.dexPackages.filter((pkg) => {
+        // Skip R8-repackaged default/obfuscated root packages that cannot be attributed to a named third-party SDK
+        if (pkg.packageName === '(default)') return false;
+        if (!pkg.packageName.includes('.') && (pkg.packageName.length <= 3 || /^p\d{3}$/.test(pkg.packageName))) {
+          return false;
+        }
         const p = `${pkg.packageName}.`;
         if (FIRST_PARTY_DEX_PREFIXES.some((pre) => p.startsWith(pre))) return false;
         if (appPrefix && p.startsWith(appPrefix)) return false;

@@ -49,7 +49,20 @@ export function parseHermesHeader(
   let functionSourceCount = 0;
   let debugInfoOffset = 0;
 
-  if (version >= 87 && buf.length >= 108) {
+  if (version >= 97 && buf.length >= 112) {
+    // Hermes v97+ added numStringSwitchImm at offset 92, shifting segmentID..debugInfoOffset by +4 bytes
+    bigIntCount = buf.readUInt32LE(64);
+    bigIntStorageSize = buf.readUInt32LE(68);
+    regExpCount = buf.readUInt32LE(72);
+    regExpStorageSize = buf.readUInt32LE(76);
+    arrayBufferSize = buf.readUInt32LE(80);
+    objKeyBufferSize = buf.readUInt32LE(84);
+    objValueBufferSize = buf.readUInt32LE(88);
+    // offset 92 is numStringSwitchImm; offset 96 is segmentID
+    cjsModuleCount = buf.readUInt32LE(100);
+    functionSourceCount = buf.readUInt32LE(104);
+    debugInfoOffset = buf.readUInt32LE(108);
+  } else if (version >= 87 && buf.length >= 108) {
     bigIntCount = buf.readUInt32LE(64);
     bigIntStorageSize = buf.readUInt32LE(68);
     regExpCount = buf.readUInt32LE(72);
@@ -82,10 +95,13 @@ export function parseHermesHeader(
     debugInfoOffset = buf.readUInt32LE(92);
   }
 
-  const debugInfoBytes =
+  // Stripped release Hermes .hbc files still contain an empty 16-byte DebugInfoHeader
+  // (all zeros) plus the mandatory 20-byte SHA-1 file footer (36 bytes total).
+  const trailingBytes =
     debugInfoOffset > 0 && debugInfoOffset < effectiveFileLength
       ? effectiveFileLength - debugInfoOffset
       : 0;
+  const debugInfoBytes = trailingBytes > 36 ? trailingBytes : 0;
 
   return {
     version,
