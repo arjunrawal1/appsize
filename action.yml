@@ -81,6 +81,10 @@ inputs:
     description: 'GitHub token for downloading baseline artifacts and posting sticky PR comments'
     required: false
     default: ${{ github.token }}
+  version:
+    description: 'npm version or range of appsize-cli to install (e.g. 1, 1.0.2, latest), or "local" to build from action source'
+    required: false
+    default: '1'
 
 outputs:
   exit-code:
@@ -104,14 +108,29 @@ runs:
       with:
         node-version: '22'
 
-    - name: Build appsize CLI
+    - name: Install appsize CLI
+      id: install-cli
       shell: bash
+      env:
+        APPSIZE_VERSION: ${{ inputs.version }}
+        npm_config_cache: ${{ runner.temp }}/appsize-npm-cache
       run: |
-        if [ ! -f "${{ github.action_path }}/dist/cli.js" ]; then
-          cd "${{ github.action_path }}"
-          npm ci --no-audit --no-fund
-          npm run build
+        if [ "$APPSIZE_VERSION" = "local" ]; then
+          CLI="${{ github.action_path }}/dist/cli.js"
+          if [ ! -f "$CLI" ]; then
+            cd "${{ github.action_path }}"
+            npm ci --no-audit --no-fund
+            npm run build
+          fi
+        else
+          INSTALL_DIR="${RUNNER_TEMP}/appsize-cli"
+          CLI="${INSTALL_DIR}/node_modules/appsize-cli/dist/cli.js"
+          if [ ! -f "$CLI" ]; then
+            mkdir -p "$INSTALL_DIR"
+            npm install --prefix "$INSTALL_DIR" --no-save --no-audit --no-fund "appsize-cli@${APPSIZE_VERSION}"
+          fi
         fi
+        echo "cli=${CLI}" >> "$GITHUB_OUTPUT"
 
     - name: Restore baseline from cache
       id: restore-cache
@@ -200,7 +219,7 @@ runs:
         APPSIZE_COMMENT_ID: ${{ inputs.comment-id }}
         APPSIZE_HTML: ${{ inputs.html-report }}
       run: |
-        CLI="${{ github.action_path }}/dist/cli.js"
+        CLI="${{ steps.install-cli.outputs.cli }}"
         MD_FILE="${RUNNER_TEMP}/appsize-comment.md"
         BASELINE_FILE="${RUNNER_TEMP}/appsize-baseline.json"
 
