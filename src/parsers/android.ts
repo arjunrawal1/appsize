@@ -152,7 +152,9 @@ export function parseAndroidBundle(
     }
   }
 
-  const abis = Array.from(abiMap.values()).sort((a, b) => b.compressedSize - a.compressedSize);
+  const abis = Array.from(abiMap.values()).sort(
+    (a, b) => b.compressedSize - a.compressedSize || a.abi.localeCompare(b.abi)
+  );
 
   // Pick primary ABI (prefer arm64-v8a if present, otherwise largest ABI)
   const primaryAbiInfo = abis.find((a) => a.abi === 'arm64-v8a') ?? abis[0];
@@ -179,13 +181,13 @@ export function parseAndroidBundle(
 
   const android: AndroidMetadata = {
     format,
-    dexFiles,
+    dexFiles: dexFiles.sort((a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)),
     totalDexMethods: dexFiles.reduce((acc, d) => acc + d.methodIdsSize, 0),
     totalDexStrings: dexFiles.reduce((acc, d) => acc + d.stringIdsSize, 0),
     totalDexTypes: dexFiles.reduce((acc, d) => acc + d.typeIdsSize, 0),
     totalDexClasses: dexFiles.reduce((acc, d) => acc + d.classDefsSize, 0),
     multidexCount: dexFiles.length,
-    nativeLibs,
+    nativeLibs: nativeLibs.sort((a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)),
     abis,
     res,
     assets,

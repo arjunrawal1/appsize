@@ -34,28 +34,33 @@ describe('iOS bundle analysis (.ipa and .xcarchive)', () => {
     expect(result.sizes.downloadSize).toBeLessThan(result.sizes.totalCompressedSize);
     expect(result.sizes.installSize).toBeLessThan(result.sizes.totalUncompressedSize);
 
-    const ruleIds = new Set(result.audit.findings.map((f) => f.rule));
-    expect(ruleIds.has('unused-macho-slices')).toBe(true);
-    expect(ruleIds.has('unstripped-macho')).toBe(true);
-    expect(ruleIds.has('embedded-bitcode')).toBe(true);
-    expect(ruleIds.has('debug-artifacts')).toBe(true);
-    expect(ruleIds.has('duplicate-frameworks')).toBe(true);
-    expect(ruleIds.has('duplicate-files')).toBe(true);
-    expect(ruleIds.has('oversized-images')).toBe(true);
-    expect(ruleIds.has('uncompressed-media')).toBe(true);
-    expect(ruleIds.has('unused-1x-assets')).toBe(true);
-    expect(ruleIds.has('swift-reflection-metadata')).toBe(true);
+    const ruleIds = new Set(result.audit.findings.map((f) => f.ruleId));
+    expect(ruleIds.has('binary/unused-macho-slices')).toBe(true);
+    expect(ruleIds.has('binary/unstripped-macho')).toBe(true);
+    expect(ruleIds.has('binary/embedded-bitcode')).toBe(true);
+    expect(ruleIds.has('packaging/debug-artifacts')).toBe(true);
+    expect(ruleIds.has('duplication/duplicate-frameworks-in-extensions')).toBe(true);
+    expect(ruleIds.has('duplication/duplicate-files')).toBe(true);
+    expect(ruleIds.has('assets/oversized-loose-images')).toBe(true);
+    expect(ruleIds.has('assets/uncompressed-media')).toBe(true);
+    expect(ruleIds.has('assets/unused-1x-assets')).toBe(true);
+    expect(ruleIds.has('binary/swift-reflection-metadata')).toBe(true);
 
-    expect(result.audit.score).toBeLessThan(65);
+    expect(result.audit.score).not.toBeNull();
+    expect(result.audit.score!).toBeLessThan(65);
     expect(result.audit.totalReclaimableBytes).toBeGreaterThan(0);
+    // Non-double-counting invariant
+    const netSum = result.audit.findings.reduce((s, f) => s + f.netReclaimableDownloadBytes, 0);
+    expect(netSum).toBe(result.audit.summary.reclaimableDownloadBytes);
+    expect(result.audit.summary.reclaimableDownloadBytes).toBeLessThanOrEqual(result.sizes.downloadSize);
   });
 
   it('scores a clean arm64 .ipa much higher than a bloated .ipa', () => {
     const bloated = analyzeBundle(createSyntheticIpa(path.join(tmpDir, 'b2.ipa'), { bloated: true }));
     const clean = analyzeBundle(createSyntheticIpa(path.join(tmpDir, 'clean.ipa'), { bloated: false }));
 
-    expect(clean.audit.score).toBeGreaterThan(bloated.audit.score);
-    expect(clean.audit.score).toBeGreaterThanOrEqual(85);
+    expect(clean.audit.score!).toBeGreaterThan(bloated.audit.score!);
+    expect(clean.audit.score!).toBeGreaterThanOrEqual(85);
   });
 
   it('analyzes .xcarchive directories without flagging sibling dSYMs as bundled debug artifacts', () => {
@@ -65,7 +70,7 @@ describe('iOS bundle analysis (.ipa and .xcarchive)', () => {
     expect(result.platform).toBe('ios');
     expect(result.format).toBe('xcarchive');
     expect(result.ios?.appName).toBe('ArchiveApp');
-    expect(result.audit.findings.some((f) => f.rule === 'debug-artifacts')).toBe(false);
+    expect(result.audit.findings.some((f) => f.ruleId === 'packaging/debug-artifacts')).toBe(false);
   });
 });
 
@@ -87,10 +92,10 @@ describe('Android bundle analysis (.apk and .aab)', () => {
       'x86_64',
     ]);
 
-    const rules = new Set(result.audit.findings.map((f) => f.rule));
-    expect(rules.has('multi-abi-universal-apk')).toBe(true);
-    expect(rules.has('unstripped-elf')).toBe(true);
-    expect(rules.has('oversized-images')).toBe(true);
+    const rules = new Set(result.audit.findings.map((f) => f.ruleId));
+    expect(rules.has('packaging/multi-abi-universal-apk')).toBe(true);
+    expect(rules.has('binary/unstripped-elf')).toBe(true);
+    expect(rules.has('assets/oversized-loose-images')).toBe(true);
   });
 
   it('analyzes an .aab and estimates primary-ABI split download size without universal-APK warning', () => {
@@ -104,7 +109,7 @@ describe('Android bundle analysis (.apk and .aab)', () => {
     expect(result.format).toBe('aab');
     expect(result.android?.primaryAbi).toBe('arm64-v8a');
     expect(result.sizes.downloadSize).toBeLessThan(result.sizes.totalCompressedSize);
-    expect(result.audit.findings.some((f) => f.rule === 'multi-abi-universal-apk')).toBe(false);
-    expect(result.audit.findings.some((f) => f.rule === 'unstripped-elf')).toBe(false);
+    expect(result.audit.findings.some((f) => f.ruleId === 'packaging/multi-abi-universal-apk')).toBe(false);
+    expect(result.audit.findings.some((f) => f.ruleId === 'binary/unstripped-elf')).toBe(false);
   });
 });

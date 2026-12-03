@@ -33,5 +33,10 @@ export function summarizeCategories(
       percentOfDownload: Number(((stats.compressed / downloadDenom) * 100).toFixed(2)),
       percentOfInstall: Number(((stats.uncompressed / installDenom) * 100).toFixed(2)),
     }))
-    .sort((a, b) => b.compressedSize - a.compressedSize || b.uncompressedSize - a.uncompressedSize);
+    .sort(
+      (a, b) =>
+        b.compressedSize - a.compressedSize ||
+        b.uncompressedSize - a.uncompressedSize ||
+        a.category.localeCompare(b.category)
+    );
 }

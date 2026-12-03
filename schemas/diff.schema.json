@@ -1,0 +1,254 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/arjunrawal1/appsize/main/schemas/diff.schema.json",
+  "title": "appsize Diff Report (schemaVersion 1)",
+  "description": "Strict schemaVersion 1 camelCase JSON output emitted by `appsize diff --json`.",
+  "type": "object",
+  "$defs": {
+    "skippedCheck": {
+      "type": "object",
+      "required": ["check", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "check": { "type": "string" },
+        "path": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
+    "jsonError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "diffBundleSummary": {
+      "type": "object",
+      "required": [
+        "fileName",
+        "inputPath",
+        "platform",
+        "format",
+        "sizes",
+        "fileCount",
+        "healthScore",
+        "healthBand",
+        "healthGrade"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fileName": { "type": "string" },
+        "inputPath": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ios", "android"] },
+        "format": { "type": "string", "enum": ["ipa", "xcarchive", "app", "aab", "apk"] },
+        "sizes": {
+          "type": "object",
+          "required": [
+            "archiveSize",
+            "downloadSize",
+            "installSize",
+            "totalCompressedSize",
+            "totalUncompressedSize"
+          ],
+          "properties": {
+            "archiveSize": { "type": "number", "minimum": 0 },
+            "downloadSize": { "type": "number", "minimum": 0 },
+            "installSize": { "type": "number", "minimum": 0 },
+            "totalCompressedSize": { "type": "number", "minimum": 0 },
+            "totalUncompressedSize": { "type": "number", "minimum": 0 }
+          }
+        },
+        "fileCount": { "type": "integer", "minimum": 0 },
+        "healthScore": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "healthBand": { "type": ["string", "null"], "enum": ["Good", "Fair", "Poor", null] },
+        "healthGrade": { "type": ["string", "null"], "enum": ["A", "B", "C", "D", "F", null] }
+      }
+    },
+    "categoryDiff": {
+      "type": "object",
+      "required": [
+        "category",
+        "label",
+        "baseDownload",
+        "headDownload",
+        "downloadDelta",
+        "downloadDeltaPercent",
+        "baseInstall",
+        "headInstall",
+        "installDelta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "category": { "type": "string" },
+        "label": { "type": "string" },
+        "baseDownload": { "type": "number", "minimum": 0 },
+        "headDownload": { "type": "number", "minimum": 0 },
+        "downloadDelta": { "type": "number" },
+        "downloadDeltaPercent": { "type": "number" },
+        "baseInstall": { "type": "number", "minimum": 0 },
+        "headInstall": { "type": "number", "minimum": 0 },
+        "installDelta": { "type": "number" }
+      }
+    },
+    "fileDiffEntry": {
+      "type": "object",
+      "required": [
+        "path",
+        "category",
+        "status",
+        "baseCompressed",
+        "headCompressed",
+        "compressedDelta",
+        "baseUncompressed",
+        "headUncompressed",
+        "uncompressedDelta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "category": { "type": "string" },
+        "status": { "type": "string", "enum": ["added", "removed", "grown", "shrunk"] },
+        "baseCompressed": { "type": "number", "minimum": 0 },
+        "headCompressed": { "type": "number", "minimum": 0 },
+        "compressedDelta": { "type": "number" },
+        "baseUncompressed": { "type": "number", "minimum": 0 },
+        "headUncompressed": { "type": "number", "minimum": 0 },
+        "uncompressedDelta": { "type": "number" }
+      }
+    },
+    "renamedFileDiffEntry": {
+      "type": "object",
+      "required": [
+        "fromPath",
+        "toPath",
+        "category",
+        "sha256",
+        "compressedSize",
+        "uncompressedSize"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fromPath": { "type": "string" },
+        "toPath": { "type": "string" },
+        "category": { "type": "string" },
+        "sha256": { "type": "string" },
+        "compressedSize": { "type": "number", "minimum": 0 },
+        "uncompressedSize": { "type": "number", "minimum": 0 }
+      }
+    },
+    "budgetEvaluation": {
+      "type": "object",
+      "required": ["passed", "violations"],
+      "additionalProperties": false,
+      "properties": {
+        "passed": { "type": "boolean" },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "message", "limit", "actual"],
+            "additionalProperties": false,
+            "properties": {
+              "rule": { "type": "string" },
+              "message": { "type": "string" },
+              "limit": { "type": "number" },
+              "actual": { "type": "number" },
+              "scope": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "ok",
+    "command",
+    "toolVersion",
+    "complete",
+    "skippedChecks",
+    "elapsedMilliseconds",
+    "error"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "ok": { "type": "boolean" },
+    "command": { "type": "string" },
+    "toolVersion": { "type": "string" },
+    "complete": { "type": "boolean" },
+    "skippedChecks": { "type": "array", "items": { "$ref": "#/$defs/skippedCheck" } },
+    "elapsedMilliseconds": { "type": "integer", "minimum": 0 },
+    "error": { "oneOf": [{ "$ref": "#/$defs/jsonError" }, { "type": "null" }] },
+    "base": { "$ref": "#/$defs/diffBundleSummary" },
+    "head": { "$ref": "#/$defs/diffBundleSummary" },
+    "deltas": {
+      "type": "object",
+      "required": [
+        "archiveSize",
+        "archiveSizePercent",
+        "downloadSize",
+        "downloadSizePercent",
+        "installSize",
+        "installSizePercent",
+        "totalUncompressedSize",
+        "totalUncompressedSizePercent",
+        "fileCount",
+        "healthScore"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "archiveSize": { "type": "number" },
+        "archiveSizePercent": { "type": "number" },
+        "downloadSize": { "type": "number" },
+        "downloadSizePercent": { "type": "number" },
+        "installSize": { "type": "number" },
+        "installSizePercent": { "type": "number" },
+        "totalUncompressedSize": { "type": "number" },
+        "totalUncompressedSizePercent": { "type": "number" },
+        "fileCount": { "type": "integer" },
+        "healthScore": { "type": ["integer", "null"] }
+      }
+    },
+    "categories": { "type": "array", "items": { "$ref": "#/$defs/categoryDiff" } },
+    "addedFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
+    "removedFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
+    "grownFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
+    "shrunkFiles": { "type": "array", "items": { "$ref": "#/$defs/fileDiffEntry" } },
+    "renamedFiles": { "type": "array", "items": { "$ref": "#/$defs/renamedFileDiffEntry" } },
+    "newFindings": { "type": "array" },
+    "resolvedFindings": { "type": "array" },
+    "headAnalysis": { "type": "object" },
+    "budget": { "$ref": "#/$defs/budgetEvaluation" }
+  },
+  "if": {
+    "properties": { "ok": { "const": true } }
+  },
+  "then": {
+    "required": [
+      "base",
+      "head",
+      "deltas",
+      "categories",
+      "addedFiles",
+      "removedFiles",
+      "grownFiles",
+      "shrunkFiles",
+      "renamedFiles",
+      "newFindings",
+      "resolvedFindings",
+      "headAnalysis",
+      "budget"
+    ],
+    "properties": {
+      "command": { "const": "diff" },
+      "error": { "type": "null" }
+    }
+  },
+  "else": {
+    "properties": {
+      "error": { "$ref": "#/$defs/jsonError" }
+    }
+  }
+}

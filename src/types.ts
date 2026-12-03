@@ -1,3 +1,11 @@
+import type {
+  CategoryBudgetConfig,
+  FailOnLevel,
+  FindingSeverity,
+  Pillar,
+} from './config/types.js';
+
+export const SCHEMA_VERSION = 1 as const;
 export const TOOL_VERSION = '0.1.0';
 
 export type Platform = 'ios' | 'android';
@@ -26,6 +34,28 @@ export const CATEGORY_LABELS: Record<FileCategory, string> = {
   other: 'Other',
 };
 
+export interface SkippedCheck {
+  check: string;
+  path?: string;
+  reason: string;
+}
+
+export interface JsonError {
+  code: string;
+  message: string;
+}
+
+export interface JsonEnvelope {
+  schemaVersion: 1;
+  ok: boolean;
+  command: string;
+  toolVersion: string;
+  complete: boolean;
+  skippedChecks: SkippedCheck[];
+  elapsedMilliseconds: number;
+  error: JsonError | null;
+}
+
 export interface FileEntryReport {
   path: string;
   compressedSize: number;
@@ -47,6 +77,11 @@ export interface CategorySummary {
 export interface MachOSectionInfo {
   name: string;
   segment: string;
+  size: number;
+}
+
+export interface MachOSwiftSectionInfo {
+  name: string;
   size: number;
 }
 
@@ -76,7 +111,7 @@ export interface MachOArchInfo {
   hasBitcode: boolean;
   bitcodeSize: number;
   swiftMetadataSize: number;
-  swiftSections: Record<string, number>;
+  swiftSections: MachOSwiftSectionInfo[];
 }
 
 export interface MachOBinaryInfo {
@@ -205,33 +240,109 @@ export interface AndroidMetadata {
   primaryAbi?: string;
 }
 
-export type AuditSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type Confidence = 'high' | 'medium' | 'low';
 
-export interface AuditFindingFile {
-  path: string;
-  size: number;
+export type FixKind =
+  | 'build-setting'
+  | 'asset-optimization'
+  | 'packaging'
+  | 'dependency'
+  | 'deduplication'
+  | 'info';
+
+export interface FindingFix {
+  kind: FixKind;
+  summary: string;
+  steps: string[];
 }
 
-export interface AuditFinding {
+export interface FindingFile {
+  path: string;
+  downloadBytes: number;
+  installBytes: number;
+  detail?: string;
+}
+
+export interface Finding {
   id: string;
-  rule: string;
-  severity: AuditSeverity;
+  ruleId: string;
+  fingerprint: string;
+  pillar: Pillar;
+  severity: FindingSeverity;
+  confidence: Confidence;
+  scored: boolean;
+  structural: boolean;
   title: string;
   description: string;
-  reclaimableBytes: number;
-  reclaimableInstallBytes: number;
-  recommendation: string;
-  files: AuditFindingFile[];
+  grossReclaimableDownloadBytes: number;
+  grossReclaimableInstallBytes: number;
+  netReclaimableDownloadBytes: number;
+  netReclaimableInstallBytes: number;
+  headlinePoints: number;
+  evidence: Record<string, unknown>;
+  fix: FindingFix;
+  docs: string;
+  tags: string[];
+  files: FindingFile[];
+  accepted?: boolean;
+  acceptedReason?: string;
+  acceptedExpires?: string;
 }
 
+export type ScoreBand = 'Good' | 'Fair' | 'Poor';
 export type HealthGrade = 'A' | 'B' | 'C' | 'D' | 'F';
 
-export interface AuditReport {
+export interface PillarScore {
+  pillar: Pillar;
+  weight: number;
   score: number;
-  grade: HealthGrade;
+  bytePenalty: number;
+  structuralPenalty: number;
+  findingCount: number;
+  reclaimableDownloadBytes: number;
+  reclaimableInstallBytes: number;
+}
+
+export interface ScoreProjection {
+  value: number;
+  band: ScoreBand;
+  after: string[];
+  reclaimableDownloadBytes: number;
+  reclaimableInstallBytes: number;
+}
+
+export interface ExpiredIgnoreNotice {
+  id: string;
+  reason: string;
+  expires: string;
+}
+
+export interface AuditSummary {
+  totalFindings: number;
+  activeFindings: number;
+  acceptedFindings: number;
+  errorCount: number;
+  warningCount: number;
+  reclaimableDownloadBytes: number;
+  reclaimableInstallBytes: number;
+  grossReclaimableDownloadBytes: number;
+  grossReclaimableInstallBytes: number;
+}
+
+export interface AuditReport {
+  score: number | null;
+  band: ScoreBand | null;
+  grade: HealthGrade | null;
+  scoreOmittedReason: string | null;
+  acceptedPoints: number;
+  projected: ScoreProjection | null;
+  pillars: PillarScore[];
+  summary: AuditSummary;
   totalReclaimableBytes: number;
   totalReclaimableInstallBytes: number;
-  findings: AuditFinding[];
+  findings: Finding[];
+  acceptedFindings: Finding[];
+  expiredIgnores: ExpiredIgnoreNotice[];
 }
 
 export interface BundleSizes {
@@ -242,10 +353,11 @@ export interface BundleSizes {
   totalUncompressedSize: number;
 }
 
-export interface BundleAnalysis {
-  schemaVersion: '1.0';
-  toolVersion: string;
-  analyzedAt: string;
+export interface BundleAnalysis extends JsonEnvelope {
+  schemaVersion: 1;
+  ok: true;
+  command: 'inspect';
+  error: null;
   inputPath: string;
   fileName: string;
   platform: Platform;
@@ -257,19 +369,41 @@ export interface BundleAnalysis {
   ios?: IosMetadata;
   android?: AndroidMetadata;
   audit: AuditReport;
+  budget?: BudgetEvaluation;
 }
 
 export interface SizeBudgetOptions {
   maxSizeBytes?: number;
+  maxInstallSizeBytes?: number;
   maxIncreaseBytes?: number;
   maxIncreasePercent?: number;
+  maxInstallIncreaseBytes?: number;
+  maxInstallIncreasePercent?: number;
+  minScore?: number;
+  failOn?: FailOnLevel;
+  categoryBudgets?: Partial<Record<FileCategory, CategoryBudgetConfig>>;
 }
 
+export type BudgetViolationRule =
+  | 'max-size'
+  | 'max-install-size'
+  | 'max-increase-bytes'
+  | 'max-increase-percent'
+  | 'max-install-increase-bytes'
+  | 'max-install-increase-percent'
+  | 'min-score'
+  | 'category-max-size'
+  | 'category-max-install-size'
+  | 'category-max-increase'
+  | 'category-max-increase-percent'
+  | 'fail-on';
+
 export interface BudgetViolation {
-  rule: 'max-size' | 'max-increase-bytes' | 'max-increase-percent';
+  rule: BudgetViolationRule;
   message: string;
   limit: number;
   actual: number;
+  scope?: string;
 }
 
 export interface BudgetEvaluation {
@@ -301,27 +435,34 @@ export interface FileDiffEntry {
   uncompressedDelta: number;
 }
 
-export interface BundleDiff {
-  base: {
-    fileName: string;
-    inputPath: string;
-    platform: Platform;
-    format: BundleFormat;
-    sizes: BundleSizes;
-    fileCount: number;
-    healthScore: number;
-    healthGrade: HealthGrade;
-  };
-  head: {
-    fileName: string;
-    inputPath: string;
-    platform: Platform;
-    format: BundleFormat;
-    sizes: BundleSizes;
-    fileCount: number;
-    healthScore: number;
-    healthGrade: HealthGrade;
-  };
+export interface RenamedFileDiffEntry {
+  fromPath: string;
+  toPath: string;
+  category: FileCategory;
+  sha256: string;
+  compressedSize: number;
+  uncompressedSize: number;
+}
+
+export interface DiffBundleSummary {
+  fileName: string;
+  inputPath: string;
+  platform: Platform;
+  format: BundleFormat;
+  sizes: BundleSizes;
+  fileCount: number;
+  healthScore: number | null;
+  healthBand: ScoreBand | null;
+  healthGrade: HealthGrade | null;
+}
+
+export interface BundleDiff extends JsonEnvelope {
+  schemaVersion: 1;
+  ok: true;
+  command: 'diff';
+  error: null;
+  base: DiffBundleSummary;
+  head: DiffBundleSummary;
   deltas: {
     archiveSize: number;
     archiveSizePercent: number;
@@ -332,15 +473,16 @@ export interface BundleDiff {
     totalUncompressedSize: number;
     totalUncompressedSizePercent: number;
     fileCount: number;
-    healthScore: number;
+    healthScore: number | null;
   };
   categories: CategoryDiff[];
   addedFiles: FileDiffEntry[];
   removedFiles: FileDiffEntry[];
   grownFiles: FileDiffEntry[];
   shrunkFiles: FileDiffEntry[];
-  newFindings: AuditFinding[];
-  resolvedFindings: AuditFinding[];
+  renamedFiles: RenamedFileDiffEntry[];
+  newFindings: Finding[];
+  resolvedFindings: Finding[];
   headAnalysis: BundleAnalysis;
   budget: BudgetEvaluation;
 }

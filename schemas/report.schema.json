@@ -1,0 +1,460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/arjunrawal1/appsize/main/schemas/report.schema.json",
+  "title": "appsize Inspect Report (schemaVersion 1)",
+  "description": "Strict schemaVersion 1 camelCase JSON output emitted by `appsize inspect --json`.",
+  "type": "object",
+  "$defs": {
+    "skippedCheck": {
+      "type": "object",
+      "required": ["check", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "check": { "type": "string" },
+        "path": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
+    "jsonError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "fileCategory": {
+      "type": "string",
+      "enum": [
+        "executable",
+        "frameworks",
+        "extensions",
+        "assets",
+        "localization",
+        "resources",
+        "metadata",
+        "debug",
+        "other"
+      ]
+    },
+    "pillar": {
+      "type": "string",
+      "enum": ["Binary", "Assets", "Packaging", "Dependencies", "Duplication"]
+    },
+    "scoreBand": {
+      "type": "string",
+      "enum": ["Good", "Fair", "Poor"]
+    },
+    "healthGrade": {
+      "type": "string",
+      "enum": ["A", "B", "C", "D", "F"]
+    },
+    "bundleSizes": {
+      "type": "object",
+      "required": [
+        "archiveSize",
+        "downloadSize",
+        "installSize",
+        "totalCompressedSize",
+        "totalUncompressedSize"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "archiveSize": { "type": "number", "minimum": 0 },
+        "downloadSize": { "type": "number", "minimum": 0 },
+        "installSize": { "type": "number", "minimum": 0 },
+        "totalCompressedSize": { "type": "number", "minimum": 0 },
+        "totalUncompressedSize": { "type": "number", "minimum": 0 }
+      }
+    },
+    "categorySummary": {
+      "type": "object",
+      "required": [
+        "category",
+        "label",
+        "compressedSize",
+        "uncompressedSize",
+        "fileCount",
+        "percentOfDownload",
+        "percentOfInstall"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "category": { "$ref": "#/$defs/fileCategory" },
+        "label": { "type": "string" },
+        "compressedSize": { "type": "number", "minimum": 0 },
+        "uncompressedSize": { "type": "number", "minimum": 0 },
+        "fileCount": { "type": "integer", "minimum": 0 },
+        "percentOfDownload": { "type": "number", "minimum": 0 },
+        "percentOfInstall": { "type": "number", "minimum": 0 }
+      }
+    },
+    "fileEntryReport": {
+      "type": "object",
+      "required": ["path", "compressedSize", "uncompressedSize", "category"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "compressedSize": { "type": "number", "minimum": 0 },
+        "uncompressedSize": { "type": "number", "minimum": 0 },
+        "category": { "$ref": "#/$defs/fileCategory" },
+        "sha256": { "type": "string" }
+      }
+    },
+    "findingFile": {
+      "type": "object",
+      "required": ["path", "downloadBytes", "installBytes"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "downloadBytes": { "type": "number", "minimum": 0 },
+        "installBytes": { "type": "number", "minimum": 0 },
+        "detail": { "type": "string" }
+      }
+    },
+    "findingFix": {
+      "type": "object",
+      "required": ["kind", "summary", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "build-setting",
+            "asset-optimization",
+            "packaging",
+            "dependency",
+            "deduplication",
+            "info"
+          ]
+        },
+        "summary": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "ruleId",
+        "fingerprint",
+        "pillar",
+        "severity",
+        "confidence",
+        "scored",
+        "structural",
+        "title",
+        "description",
+        "grossReclaimableDownloadBytes",
+        "grossReclaimableInstallBytes",
+        "netReclaimableDownloadBytes",
+        "netReclaimableInstallBytes",
+        "headlinePoints",
+        "evidence",
+        "fix",
+        "docs",
+        "tags",
+        "files"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "ruleId": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "pillar": { "$ref": "#/$defs/pillar" },
+        "severity": { "type": "string", "enum": ["error", "warn"] },
+        "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+        "scored": { "type": "boolean" },
+        "structural": { "type": "boolean" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "grossReclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "grossReclaimableInstallBytes": { "type": "number", "minimum": 0 },
+        "netReclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "netReclaimableInstallBytes": { "type": "number", "minimum": 0 },
+        "headlinePoints": { "type": "number", "minimum": 0 },
+        "evidence": { "type": "object" },
+        "fix": { "$ref": "#/$defs/findingFix" },
+        "docs": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/findingFile" } },
+        "accepted": { "type": "boolean" },
+        "acceptedReason": { "type": "string" },
+        "acceptedExpires": { "type": "string" }
+      }
+    },
+    "pillarScore": {
+      "type": "object",
+      "required": [
+        "pillar",
+        "weight",
+        "score",
+        "bytePenalty",
+        "structuralPenalty",
+        "findingCount",
+        "reclaimableDownloadBytes",
+        "reclaimableInstallBytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pillar": { "$ref": "#/$defs/pillar" },
+        "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+        "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "bytePenalty": { "type": "number", "minimum": 0 },
+        "structuralPenalty": { "type": "number", "minimum": 0 },
+        "findingCount": { "type": "integer", "minimum": 0 },
+        "reclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "reclaimableInstallBytes": { "type": "number", "minimum": 0 }
+      }
+    },
+    "scoreProjection": {
+      "type": "object",
+      "required": [
+        "value",
+        "band",
+        "after",
+        "reclaimableDownloadBytes",
+        "reclaimableInstallBytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "band": { "$ref": "#/$defs/scoreBand" },
+        "after": { "type": "array", "items": { "type": "string" } },
+        "reclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "reclaimableInstallBytes": { "type": "number", "minimum": 0 }
+      }
+    },
+    "auditSummary": {
+      "type": "object",
+      "required": [
+        "totalFindings",
+        "activeFindings",
+        "acceptedFindings",
+        "errorCount",
+        "warningCount",
+        "reclaimableDownloadBytes",
+        "reclaimableInstallBytes",
+        "grossReclaimableDownloadBytes",
+        "grossReclaimableInstallBytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "totalFindings": { "type": "integer", "minimum": 0 },
+        "activeFindings": { "type": "integer", "minimum": 0 },
+        "acceptedFindings": { "type": "integer", "minimum": 0 },
+        "errorCount": { "type": "integer", "minimum": 0 },
+        "warningCount": { "type": "integer", "minimum": 0 },
+        "reclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "reclaimableInstallBytes": { "type": "number", "minimum": 0 },
+        "grossReclaimableDownloadBytes": { "type": "number", "minimum": 0 },
+        "grossReclaimableInstallBytes": { "type": "number", "minimum": 0 }
+      }
+    },
+    "auditReport": {
+      "type": "object",
+      "required": [
+        "score",
+        "band",
+        "grade",
+        "scoreOmittedReason",
+        "acceptedPoints",
+        "projected",
+        "pillars",
+        "summary",
+        "totalReclaimableBytes",
+        "totalReclaimableInstallBytes",
+        "findings",
+        "acceptedFindings",
+        "expiredIgnores"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "band": {
+          "oneOf": [{ "$ref": "#/$defs/scoreBand" }, { "type": "null" }]
+        },
+        "grade": {
+          "oneOf": [{ "$ref": "#/$defs/healthGrade" }, { "type": "null" }]
+        },
+        "scoreOmittedReason": { "type": ["string", "null"] },
+        "acceptedPoints": { "type": "number", "minimum": 0 },
+        "projected": {
+          "oneOf": [{ "$ref": "#/$defs/scoreProjection" }, { "type": "null" }]
+        },
+        "pillars": { "type": "array", "items": { "$ref": "#/$defs/pillarScore" } },
+        "summary": { "$ref": "#/$defs/auditSummary" },
+        "totalReclaimableBytes": { "type": "number", "minimum": 0 },
+        "totalReclaimableInstallBytes": { "type": "number", "minimum": 0 },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "acceptedFindings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+        "expiredIgnores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "reason", "expires"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "reason": { "type": "string" },
+              "expires": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "budgetEvaluation": {
+      "type": "object",
+      "required": ["passed", "violations"],
+      "additionalProperties": false,
+      "properties": {
+        "passed": { "type": "boolean" },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule", "message", "limit", "actual"],
+            "additionalProperties": false,
+            "properties": {
+              "rule": { "type": "string" },
+              "message": { "type": "string" },
+              "limit": { "type": "number" },
+              "actual": { "type": "number" },
+              "scope": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "iosMetadata": {
+      "type": "object",
+      "required": [
+        "appBundlePath",
+        "binaries",
+        "frameworks",
+        "extensions",
+        "assetsCars",
+        "localizations",
+        "estimatedArm64DownloadSize",
+        "estimatedArm64InstallSize"
+      ],
+      "properties": {
+        "appName": { "type": "string" },
+        "bundleId": { "type": "string" },
+        "version": { "type": "string" },
+        "buildNumber": { "type": "string" },
+        "minOsVersion": { "type": "string" },
+        "executableName": { "type": "string" },
+        "appBundlePath": { "type": "string" },
+        "binaries": { "type": "array" },
+        "frameworks": { "type": "array" },
+        "extensions": { "type": "array" },
+        "assetsCars": { "type": "array" },
+        "localizations": { "type": "array" },
+        "estimatedArm64DownloadSize": { "type": "number", "minimum": 0 },
+        "estimatedArm64InstallSize": { "type": "number", "minimum": 0 }
+      }
+    },
+    "androidMetadata": {
+      "type": "object",
+      "required": [
+        "format",
+        "dexFiles",
+        "totalDexMethods",
+        "totalDexStrings",
+        "totalDexTypes",
+        "totalDexClasses",
+        "multidexCount",
+        "nativeLibs",
+        "abis",
+        "res",
+        "assets",
+        "resourcesArsc",
+        "kotlin",
+        "metaInf",
+        "estimatedPrimaryAbiDownloadSize",
+        "estimatedPrimaryAbiInstallSize"
+      ],
+      "properties": {
+        "format": { "type": "string", "enum": ["aab", "apk"] },
+        "dexFiles": { "type": "array" },
+        "totalDexMethods": { "type": "integer", "minimum": 0 },
+        "totalDexStrings": { "type": "integer", "minimum": 0 },
+        "totalDexTypes": { "type": "integer", "minimum": 0 },
+        "totalDexClasses": { "type": "integer", "minimum": 0 },
+        "multidexCount": { "type": "integer", "minimum": 0 },
+        "nativeLibs": { "type": "array" },
+        "abis": { "type": "array" },
+        "res": { "type": "object" },
+        "assets": { "type": "object" },
+        "resourcesArsc": { "type": "object" },
+        "kotlin": { "type": "object" },
+        "metaInf": { "type": "object" },
+        "estimatedPrimaryAbiDownloadSize": { "type": "number", "minimum": 0 },
+        "estimatedPrimaryAbiInstallSize": { "type": "number", "minimum": 0 },
+        "primaryAbi": { "type": "string" }
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "ok",
+    "command",
+    "toolVersion",
+    "complete",
+    "skippedChecks",
+    "elapsedMilliseconds",
+    "error"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "ok": { "type": "boolean" },
+    "command": { "type": "string" },
+    "toolVersion": { "type": "string" },
+    "complete": { "type": "boolean" },
+    "skippedChecks": { "type": "array", "items": { "$ref": "#/$defs/skippedCheck" } },
+    "elapsedMilliseconds": { "type": "integer", "minimum": 0 },
+    "error": { "oneOf": [{ "$ref": "#/$defs/jsonError" }, { "type": "null" }] },
+    "inputPath": { "type": "string" },
+    "fileName": { "type": "string" },
+    "platform": { "type": "string", "enum": ["ios", "android"] },
+    "format": { "type": "string", "enum": ["ipa", "xcarchive", "app", "aab", "apk"] },
+    "sizes": { "$ref": "#/$defs/bundleSizes" },
+    "fileCount": { "type": "integer", "minimum": 0 },
+    "categories": { "type": "array", "items": { "$ref": "#/$defs/categorySummary" } },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/fileEntryReport" } },
+    "ios": { "$ref": "#/$defs/iosMetadata" },
+    "android": { "$ref": "#/$defs/androidMetadata" },
+    "audit": { "$ref": "#/$defs/auditReport" },
+    "budget": { "$ref": "#/$defs/budgetEvaluation" }
+  },
+  "if": {
+    "properties": { "ok": { "const": true } }
+  },
+  "then": {
+    "required": [
+      "inputPath",
+      "fileName",
+      "platform",
+      "format",
+      "sizes",
+      "fileCount",
+      "categories",
+      "files",
+      "audit"
+    ],
+    "properties": {
+      "command": { "const": "inspect" },
+      "error": { "type": "null" }
+    }
+  },
+  "else": {
+    "properties": {
+      "error": { "$ref": "#/$defs/jsonError" }
+    }
+  }
+}

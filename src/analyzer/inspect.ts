@@ -1,16 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openBundleReader, type BundleReader } from '../archive/reader.js';
+import type { Pillar, ResolvedAppsizeConfig } from '../config/types.js';
+import type { RuleRegistry } from '../engine/registry.js';
 import { parseAndroidBundle } from '../parsers/android.js';
 import { parseIosBundle } from '../parsers/ios.js';
 import {
+  SCHEMA_VERSION,
   TOOL_VERSION,
   type BundleAnalysis,
   type BundleFormat,
   type Platform,
+  type SkippedCheck,
 } from '../types.js';
 import { runAudit } from './audit.js';
 import { summarizeCategories } from './categories.js';
+
+export interface AnalyzeBundleOptions {
+  config?: ResolvedAppsizeConfig;
+  registry?: RuleRegistry;
+  categoriesFilter?: readonly Pillar[];
+  noWarnings?: boolean;
+  includeAccepted?: boolean;
+  now?: Date;
+}
 
 function detectFormat(targetPath: string, reader: BundleReader): { platform: Platform; format: BundleFormat } {
   const lower = targetPath.toLowerCase().replace(/\/+$/, '');
@@ -43,9 +56,23 @@ function detectFormat(targetPath: string, reader: BundleReader): { platform: Pla
   );
 }
 
-export function analyzeBundle(targetPath: string): BundleAnalysis {
+function sortSkippedChecks(checks: SkippedCheck[]): SkippedCheck[] {
+  return [...checks].sort(
+    (a, b) =>
+      a.check.localeCompare(b.check) ||
+      (a.path ?? '').localeCompare(b.path ?? '') ||
+      a.reason.localeCompare(b.reason)
+  );
+}
+
+export function analyzeBundle(
+  targetPath: string,
+  options: AnalyzeBundleOptions = {}
+): BundleAnalysis {
+  const startedAt = performance.now();
   const resolved = path.resolve(targetPath);
   const reader = openBundleReader(resolved);
+  const skippedChecks: SkippedCheck[] = [];
 
   try {
     const { platform, format } = detectFormat(resolved, reader);
@@ -64,6 +91,13 @@ export function analyzeBundle(targetPath: string): BundleAnalysis {
         downloadSize,
         installSize,
         ios: parsed.ios,
+        config: options.config,
+        registry: options.registry,
+        categoriesFilter: options.categoriesFilter,
+        noWarnings: options.noWarnings,
+        includeAccepted: options.includeAccepted,
+        skippedChecks,
+        now: options.now,
       });
 
       const categories = summarizeCategories(
@@ -73,13 +107,24 @@ export function analyzeBundle(targetPath: string): BundleAnalysis {
       );
 
       const sortedFiles = [...parsed.files].sort(
-        (a, b) => b.compressedSize - a.compressedSize || b.uncompressedSize - a.uncompressedSize
+        (a, b) =>
+          b.compressedSize - a.compressedSize ||
+          b.uncompressedSize - a.uncompressedSize ||
+          a.path.localeCompare(b.path)
       );
 
+      const sortedSkipped = sortSkippedChecks(skippedChecks);
+      const elapsedMilliseconds = Math.max(0, Math.round(performance.now() - startedAt));
+
       return {
-        schemaVersion: '1.0',
+        schemaVersion: SCHEMA_VERSION,
+        ok: true,
+        command: 'inspect',
         toolVersion: TOOL_VERSION,
-        analyzedAt: new Date().toISOString(),
+        complete: sortedSkipped.length === 0,
+        skippedChecks: sortedSkipped,
+        elapsedMilliseconds,
+        error: null,
         inputPath: resolved,
         fileName: path.basename(resolved),
         platform,
@@ -112,6 +157,13 @@ export function analyzeBundle(targetPath: string): BundleAnalysis {
       downloadSize,
       installSize,
       android: parsed.android,
+      config: options.config,
+      registry: options.registry,
+      categoriesFilter: options.categoriesFilter,
+      noWarnings: options.noWarnings,
+      includeAccepted: options.includeAccepted,
+      skippedChecks,
+      now: options.now,
     });
 
     const categories = summarizeCategories(
@@ -121,13 +173,24 @@ export function analyzeBundle(targetPath: string): BundleAnalysis {
     );
 
     const sortedFiles = [...parsed.files].sort(
-      (a, b) => b.compressedSize - a.compressedSize || b.uncompressedSize - a.uncompressedSize
+      (a, b) =>
+        b.compressedSize - a.compressedSize ||
+        b.uncompressedSize - a.uncompressedSize ||
+        a.path.localeCompare(b.path)
     );
 
+    const sortedSkipped = sortSkippedChecks(skippedChecks);
+    const elapsedMilliseconds = Math.max(0, Math.round(performance.now() - startedAt));
+
     return {
-      schemaVersion: '1.0',
+      schemaVersion: SCHEMA_VERSION,
+      ok: true,
+      command: 'inspect',
       toolVersion: TOOL_VERSION,
-      analyzedAt: new Date().toISOString(),
+      complete: sortedSkipped.length === 0,
+      skippedChecks: sortedSkipped,
+      elapsedMilliseconds,
+      error: null,
       inputPath: resolved,
       fileName: path.basename(resolved),
       platform,
@@ -167,21 +230,25 @@ export function loadAnalysisJson(filePath: string): BundleAnalysis {
   if (
     !obj ||
     typeof obj !== 'object' ||
+    obj.schemaVersion !== SCHEMA_VERSION ||
     !obj.sizes ||
     !Array.isArray(obj.files) ||
     !Array.isArray(obj.categories) ||
     !obj.audit
   ) {
     throw new Error(
-      `"${filePath}" is not a valid appsize JSON snapshot (expected output of \`appsize inspect --json\`)`
+      `"${filePath}" is not a valid appsize schemaVersion 1 JSON snapshot (expected output of \`appsize inspect --json\`)`
     );
   }
   return obj as BundleAnalysis;
 }
 
-export function loadAnalysisOrBundle(targetPath: string): BundleAnalysis {
+export function loadAnalysisOrBundle(
+  targetPath: string,
+  options: AnalyzeBundleOptions = {}
+): BundleAnalysis {
   if (isSavedAnalysisJson(targetPath)) {
     return loadAnalysisJson(targetPath);
   }
-  return analyzeBundle(targetPath);
+  return analyzeBundle(targetPath, options);
 }

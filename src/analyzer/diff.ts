@@ -1,6 +1,14 @@
+import {
+  parseBudgetBytes,
+  parseBudgetIncrease,
+  type ResolvedAppsizeConfig,
+} from '../config/index.js';
+import { sortFindingsDeterministically } from '../engine/runner.js';
 import { formatBytes, formatSignedBytes } from '../reporters/format.js';
 import {
   CATEGORY_LABELS,
+  SCHEMA_VERSION,
+  TOOL_VERSION,
   type BudgetEvaluation,
   type BudgetViolation,
   type BundleAnalysis,
@@ -8,7 +16,9 @@ import {
   type CategoryDiff,
   type FileCategory,
   type FileDiffEntry,
+  type Platform,
   type SizeBudgetOptions,
+  type SkippedCheck,
 } from '../types.js';
 
 function pctChange(base: number, delta: number): number {
@@ -16,19 +26,201 @@ function pctChange(base: number, delta: number): number {
   return Number(((delta / base) * 100).toFixed(2));
 }
 
+export function resolveEffectiveBudgets(
+  platform: Platform,
+  config: ResolvedAppsizeConfig | undefined,
+  cliOverrides: SizeBudgetOptions = {}
+): SizeBudgetOptions {
+  const result: SizeBudgetOptions = {};
+  const b = config?.budgets;
+  const plat = b?.platforms?.[platform];
+
+  const maxDl = plat?.maxDownloadSize ?? b?.maxDownloadSize;
+  if (maxDl !== undefined) {
+    result.maxSizeBytes = parseBudgetBytes(maxDl, 'budgets.maxDownloadSize');
+  }
+
+  const maxIn = plat?.maxInstallSize ?? b?.maxInstallSize;
+  if (maxIn !== undefined) {
+    result.maxInstallSizeBytes = parseBudgetBytes(maxIn, 'budgets.maxInstallSize');
+  }
+
+  const maxInc = plat?.maxIncrease ?? b?.maxIncrease;
+  if (maxInc !== undefined) {
+    const parsed = parseBudgetIncrease(maxInc, 'budgets.maxIncrease');
+    if (parsed.kind === 'bytes') {
+      result.maxIncreaseBytes = parsed.value;
+    } else {
+      result.maxIncreasePercent = parsed.value;
+    }
+  }
+
+  const maxIncPct = plat?.maxIncreasePercent ?? b?.maxIncreasePercent;
+  if (maxIncPct !== undefined) {
+    result.maxIncreasePercent = maxIncPct;
+  }
+
+  const maxInInc = plat?.maxInstallIncrease ?? b?.maxInstallIncrease;
+  if (maxInInc !== undefined) {
+    const parsed = parseBudgetIncrease(maxInInc, 'budgets.maxInstallIncrease');
+    if (parsed.kind === 'bytes') {
+      result.maxInstallIncreaseBytes = parsed.value;
+    } else {
+      result.maxInstallIncreasePercent = parsed.value;
+    }
+  }
+
+  const minScore = plat?.minScore ?? b?.minScore;
+  if (minScore !== undefined) {
+    result.minScore = minScore;
+  }
+
+  if (b?.categories) {
+    result.categoryBudgets = b.categories;
+  }
+
+  if (config?.failOn) {
+    result.failOn = config.failOn;
+  }
+
+  // Apply explicit CLI overrides
+  if (cliOverrides.maxSizeBytes !== undefined) result.maxSizeBytes = cliOverrides.maxSizeBytes;
+  if (cliOverrides.maxInstallSizeBytes !== undefined) {
+    result.maxInstallSizeBytes = cliOverrides.maxInstallSizeBytes;
+  }
+  if (cliOverrides.maxIncreaseBytes !== undefined) {
+    result.maxIncreaseBytes = cliOverrides.maxIncreaseBytes;
+  }
+  if (cliOverrides.maxIncreasePercent !== undefined) {
+    result.maxIncreasePercent = cliOverrides.maxIncreasePercent;
+  }
+  if (cliOverrides.maxInstallIncreaseBytes !== undefined) {
+    result.maxInstallIncreaseBytes = cliOverrides.maxInstallIncreaseBytes;
+  }
+  if (cliOverrides.maxInstallIncreasePercent !== undefined) {
+    result.maxInstallIncreasePercent = cliOverrides.maxInstallIncreasePercent;
+  }
+  if (cliOverrides.minScore !== undefined) result.minScore = cliOverrides.minScore;
+  if (cliOverrides.failOn !== undefined) result.failOn = cliOverrides.failOn;
+  if (cliOverrides.categoryBudgets !== undefined) {
+    result.categoryBudgets = cliOverrides.categoryBudgets;
+  }
+
+  return result;
+}
+
+function evaluateCommonGates(
+  analysis: BundleAnalysis,
+  budgets: SizeBudgetOptions | undefined,
+  violations: BudgetViolation[]
+): void {
+  if (!budgets) return;
+
+  if (budgets.maxSizeBytes !== undefined && analysis.sizes.downloadSize > budgets.maxSizeBytes) {
+    violations.push({
+      rule: 'max-size',
+      limit: budgets.maxSizeBytes,
+      actual: analysis.sizes.downloadSize,
+      message: `Download size ${formatBytes(analysis.sizes.downloadSize)} exceeds --max-size limit of ${formatBytes(budgets.maxSizeBytes)}`,
+    });
+  }
+
+  if (
+    budgets.maxInstallSizeBytes !== undefined &&
+    analysis.sizes.installSize > budgets.maxInstallSizeBytes
+  ) {
+    violations.push({
+      rule: 'max-install-size',
+      limit: budgets.maxInstallSizeBytes,
+      actual: analysis.sizes.installSize,
+      message: `Install size ${formatBytes(analysis.sizes.installSize)} exceeds --max-install-size limit of ${formatBytes(budgets.maxInstallSizeBytes)}`,
+    });
+  }
+
+  if (budgets.minScore !== undefined) {
+    if (analysis.audit.score === null) {
+      violations.push({
+        rule: 'min-score',
+        limit: budgets.minScore,
+        actual: 0,
+        message: `Cannot satisfy --min-score ${budgets.minScore} because headline score was omitted`,
+      });
+    } else if (analysis.audit.score < budgets.minScore) {
+      violations.push({
+        rule: 'min-score',
+        limit: budgets.minScore,
+        actual: analysis.audit.score,
+        message: `Size Health Score ${analysis.audit.score}/100 is below --min-score threshold of ${budgets.minScore}`,
+      });
+    }
+  }
+
+  if (budgets.categoryBudgets) {
+    const catMap = new Map(analysis.categories.map((c) => [c.category, c]));
+    const sortedCats = Object.keys(budgets.categoryBudgets).sort() as FileCategory[];
+    for (const cat of sortedCats) {
+      const catBudget = budgets.categoryBudgets[cat];
+      if (!catBudget) continue;
+      const actual = catMap.get(cat);
+      const actualDl = actual?.compressedSize ?? 0;
+      const actualIn = actual?.uncompressedSize ?? 0;
+
+      if (catBudget.maxDownloadSize !== undefined) {
+        const limit = parseBudgetBytes(catBudget.maxDownloadSize, `budgets.categories.${cat}.maxDownloadSize`);
+        if (actualDl > limit) {
+          violations.push({
+            rule: 'category-max-size',
+            scope: cat,
+            limit,
+            actual: actualDl,
+            message: `Category "${cat}" download size ${formatBytes(actualDl)} exceeds limit of ${formatBytes(limit)}`,
+          });
+        }
+      }
+
+      if (catBudget.maxInstallSize !== undefined) {
+        const limit = parseBudgetBytes(catBudget.maxInstallSize, `budgets.categories.${cat}.maxInstallSize`);
+        if (actualIn > limit) {
+          violations.push({
+            rule: 'category-max-install-size',
+            scope: cat,
+            limit,
+            actual: actualIn,
+            message: `Category "${cat}" install size ${formatBytes(actualIn)} exceeds limit of ${formatBytes(limit)}`,
+          });
+        }
+      }
+    }
+  }
+
+  if (budgets.failOn && budgets.failOn !== 'none') {
+    const activeErrors = analysis.audit.summary.errorCount;
+    const activeWarnings = analysis.audit.summary.warningCount;
+    if (budgets.failOn === 'error' && activeErrors > 0) {
+      violations.push({
+        rule: 'fail-on',
+        limit: 0,
+        actual: activeErrors,
+        message: `Found ${activeErrors} blocking error finding${activeErrors === 1 ? '' : 's'} (--fail-on error)`,
+      });
+    } else if (budgets.failOn === 'warning' && activeErrors + activeWarnings > 0) {
+      const total = activeErrors + activeWarnings;
+      violations.push({
+        rule: 'fail-on',
+        limit: 0,
+        actual: total,
+        message: `Found ${total} blocking finding${total === 1 ? '' : 's'} (${activeErrors} error, ${activeWarnings} warning) (--fail-on warning)`,
+      });
+    }
+  }
+}
+
 export function evaluateInspectBudget(
   analysis: BundleAnalysis,
   budgets?: SizeBudgetOptions
 ): BudgetEvaluation {
   const violations: BudgetViolation[] = [];
-  if (budgets?.maxSizeBytes !== undefined && analysis.sizes.downloadSize > budgets.maxSizeBytes) {
-    violations.push({
-      rule: 'max-size',
-      limit: budgets.maxSizeBytes,
-      actual: analysis.sizes.downloadSize,
-      message: `Download size ${formatBytes(analysis.sizes.downloadSize)} exceeds --max-size budget of ${formatBytes(budgets.maxSizeBytes)}`,
-    });
-  }
+  evaluateCommonGates(analysis, budgets, violations);
   return {
     passed: violations.length === 0,
     violations,
@@ -40,12 +232,17 @@ export function diffAnalyses(
   head: BundleAnalysis,
   budgets?: SizeBudgetOptions
 ): BundleDiff {
+  const startedAt = performance.now();
+
   const archiveDelta = head.sizes.archiveSize - base.sizes.archiveSize;
   const downloadDelta = head.sizes.downloadSize - base.sizes.downloadSize;
   const installDelta = head.sizes.installSize - base.sizes.installSize;
   const uncompressedDelta = head.sizes.totalUncompressedSize - base.sizes.totalUncompressedSize;
   const fileCountDelta = head.fileCount - base.fileCount;
-  const healthDelta = head.audit.score - base.audit.score;
+  const healthDelta =
+    head.audit.score !== null && base.audit.score !== null
+      ? head.audit.score - base.audit.score
+      : null;
 
   const downloadDeltaPercent = pctChange(base.sizes.downloadSize, downloadDelta);
   const installDeltaPercent = pctChange(base.sizes.installSize, installDelta);
@@ -76,7 +273,12 @@ export function diffAnalyses(
         installDelta: headIn - baseIn,
       };
     })
-    .sort((a, b) => Math.abs(b.downloadDelta) - Math.abs(a.downloadDelta) || b.headDownload - a.headDownload);
+    .sort(
+      (a, b) =>
+        Math.abs(b.downloadDelta) - Math.abs(a.downloadDelta) ||
+        b.headDownload - a.headDownload ||
+        a.category.localeCompare(b.category)
+    );
 
   // File-level deltas
   const baseFiles = new Map(base.files.map((f) => [f.path, f]));
@@ -148,27 +350,45 @@ export function diffAnalyses(
     }
   }
 
-  addedFiles.sort((a, b) => b.compressedDelta - a.compressedDelta || b.uncompressedDelta - a.uncompressedDelta);
-  removedFiles.sort((a, b) => a.compressedDelta - b.compressedDelta || a.uncompressedDelta - b.uncompressedDelta);
-  grownFiles.sort((a, b) => b.compressedDelta - a.compressedDelta || b.uncompressedDelta - a.uncompressedDelta);
-  shrunkFiles.sort((a, b) => a.compressedDelta - b.compressedDelta || a.uncompressedDelta - b.uncompressedDelta);
+  addedFiles.sort(
+    (a, b) =>
+      b.compressedDelta - a.compressedDelta ||
+      b.uncompressedDelta - a.uncompressedDelta ||
+      a.path.localeCompare(b.path)
+  );
+  removedFiles.sort(
+    (a, b) =>
+      a.compressedDelta - b.compressedDelta ||
+      a.uncompressedDelta - b.uncompressedDelta ||
+      a.path.localeCompare(b.path)
+  );
+  grownFiles.sort(
+    (a, b) =>
+      b.compressedDelta - a.compressedDelta ||
+      b.uncompressedDelta - a.uncompressedDelta ||
+      a.path.localeCompare(b.path)
+  );
+  shrunkFiles.sort(
+    (a, b) =>
+      a.compressedDelta - b.compressedDelta ||
+      a.uncompressedDelta - b.uncompressedDelta ||
+      a.path.localeCompare(b.path)
+  );
 
-  // Audit finding changes
-  const baseRuleIds = new Set(base.audit.findings.map((f) => f.rule));
-  const headRuleIds = new Set(head.audit.findings.map((f) => f.rule));
-  const newFindings = head.audit.findings.filter((f) => !baseRuleIds.has(f.rule));
-  const resolvedFindings = base.audit.findings.filter((f) => !headRuleIds.has(f.rule));
+  // Audit finding changes keyed by stable id
+  const baseIds = new Set(base.audit.findings.map((f) => f.id));
+  const headIds = new Set(head.audit.findings.map((f) => f.id));
+  const newFindings = sortFindingsDeterministically(
+    head.audit.findings.filter((f) => !baseIds.has(f.id))
+  );
+  const resolvedFindings = sortFindingsDeterministically(
+    base.audit.findings.filter((f) => !headIds.has(f.id))
+  );
 
   // Budget evaluation
   const violations: BudgetViolation[] = [];
-  if (budgets?.maxSizeBytes !== undefined && head.sizes.downloadSize > budgets.maxSizeBytes) {
-    violations.push({
-      rule: 'max-size',
-      limit: budgets.maxSizeBytes,
-      actual: head.sizes.downloadSize,
-      message: `Download size ${formatBytes(head.sizes.downloadSize)} exceeds --max-size limit of ${formatBytes(budgets.maxSizeBytes)}`,
-    });
-  }
+  evaluateCommonGates(head, budgets, violations);
+
   if (budgets?.maxIncreaseBytes !== undefined && downloadDelta > budgets.maxIncreaseBytes) {
     violations.push({
       rule: 'max-increase-bytes',
@@ -188,8 +408,87 @@ export function diffAnalyses(
       message: `Download size increase +${downloadDeltaPercent.toFixed(2)}% exceeds --max-increase limit of +${budgets.maxIncreasePercent}%`,
     });
   }
+  if (
+    budgets?.maxInstallIncreaseBytes !== undefined &&
+    installDelta > budgets.maxInstallIncreaseBytes
+  ) {
+    violations.push({
+      rule: 'max-install-increase-bytes',
+      limit: budgets.maxInstallIncreaseBytes,
+      actual: installDelta,
+      message: `Install size increase ${formatSignedBytes(installDelta)} exceeds --max-install-increase limit of +${formatBytes(budgets.maxInstallIncreaseBytes)}`,
+    });
+  }
+  if (
+    budgets?.maxInstallIncreasePercent !== undefined &&
+    installDeltaPercent > budgets.maxInstallIncreasePercent
+  ) {
+    violations.push({
+      rule: 'max-install-increase-percent',
+      limit: budgets.maxInstallIncreasePercent,
+      actual: installDeltaPercent,
+      message: `Install size increase +${installDeltaPercent.toFixed(2)}% exceeds --max-install-increase limit of +${budgets.maxInstallIncreasePercent}%`,
+    });
+  }
+
+  // Per-category increase budgets
+  if (budgets?.categoryBudgets) {
+    const catDiffMap = new Map(categories.map((c) => [c.category, c]));
+    const sortedCats = Object.keys(budgets.categoryBudgets).sort() as FileCategory[];
+    for (const cat of sortedCats) {
+      const cb = budgets.categoryBudgets[cat];
+      const diffEntry = catDiffMap.get(cat);
+      if (!cb || !diffEntry) continue;
+
+      if (cb.maxIncrease !== undefined) {
+        const parsed = parseBudgetIncrease(cb.maxIncrease, `budgets.categories.${cat}.maxIncrease`);
+        if (parsed.kind === 'bytes' && diffEntry.downloadDelta > parsed.value) {
+          violations.push({
+            rule: 'category-max-increase',
+            scope: cat,
+            limit: parsed.value,
+            actual: diffEntry.downloadDelta,
+            message: `Category "${cat}" download increase ${formatSignedBytes(diffEntry.downloadDelta)} exceeds limit of +${formatBytes(parsed.value)}`,
+          });
+        } else if (parsed.kind === 'percent' && diffEntry.downloadDeltaPercent > parsed.value) {
+          violations.push({
+            rule: 'category-max-increase-percent',
+            scope: cat,
+            limit: parsed.value,
+            actual: diffEntry.downloadDeltaPercent,
+            message: `Category "${cat}" download increase +${diffEntry.downloadDeltaPercent.toFixed(2)}% exceeds limit of +${parsed.value}%`,
+          });
+        }
+      }
+      if (cb.maxIncreasePercent !== undefined && diffEntry.downloadDeltaPercent > cb.maxIncreasePercent) {
+        violations.push({
+          rule: 'category-max-increase-percent',
+          scope: cat,
+          limit: cb.maxIncreasePercent,
+          actual: diffEntry.downloadDeltaPercent,
+          message: `Category "${cat}" download increase +${diffEntry.downloadDeltaPercent.toFixed(2)}% exceeds limit of +${cb.maxIncreasePercent}%`,
+        });
+      }
+    }
+  }
+
+  const combinedSkipped: SkippedCheck[] = [...base.skippedChecks, ...head.skippedChecks].sort(
+    (a, b) =>
+      a.check.localeCompare(b.check) ||
+      (a.path ?? '').localeCompare(b.path ?? '') ||
+      a.reason.localeCompare(b.reason)
+  );
+  const elapsedMilliseconds = Math.max(0, Math.round(performance.now() - startedAt));
 
   return {
+    schemaVersion: SCHEMA_VERSION,
+    ok: true,
+    command: 'diff',
+    toolVersion: TOOL_VERSION,
+    complete: base.complete && head.complete,
+    skippedChecks: combinedSkipped,
+    elapsedMilliseconds,
+    error: null,
     base: {
       fileName: base.fileName,
       inputPath: base.inputPath,
@@ -198,6 +497,7 @@ export function diffAnalyses(
       sizes: base.sizes,
       fileCount: base.fileCount,
       healthScore: base.audit.score,
+      healthBand: base.audit.band,
       healthGrade: base.audit.grade,
     },
     head: {
@@ -208,6 +508,7 @@ export function diffAnalyses(
       sizes: head.sizes,
       fileCount: head.fileCount,
       healthScore: head.audit.score,
+      healthBand: head.audit.band,
       healthGrade: head.audit.grade,
     },
     deltas: {
@@ -227,6 +528,7 @@ export function diffAnalyses(
     removedFiles,
     grownFiles,
     shrunkFiles,
+    renamedFiles: [],
     newFindings,
     resolvedFindings,
     headAnalysis: head,

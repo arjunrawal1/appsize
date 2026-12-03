@@ -3,6 +3,11 @@ import { formatBytes, formatSignedBytes, formatSignedPercent } from './format.js
 
 export const STICKY_COMMENT_MARKER = '<!-- appsize-pr-comment -->';
 
+export function getStickyCommentMarker(commentId?: string): string {
+  if (!commentId) return STICKY_COMMENT_MARKER;
+  return `<!-- appsize-pr-comment:${commentId} -->`;
+}
+
 function deltaIndicator(bytes: number): string {
   if (bytes > 0) return '🔺';
   if (bytes < 0) return '🟢';
@@ -26,8 +31,8 @@ function renderFileTable(items: FileDiffEntry[], limit: number): string[] {
   return rows;
 }
 
-export function renderDiffMarkdown(diff: BundleDiff, topN = 10): string {
-  const lines: string[] = [STICKY_COMMENT_MARKER];
+export function renderDiffMarkdown(diff: BundleDiff, topN = 10, commentId?: string): string {
+  const lines: string[] = [getStickyCommentMarker(commentId)];
 
   const statusBadge = diff.budget.passed
     ? 'Passed'
@@ -44,6 +49,19 @@ export function renderDiffMarkdown(diff: BundleDiff, topN = 10): string {
     lines.push('');
   }
 
+  const baseScoreStr =
+    diff.base.healthScore !== null
+      ? `${diff.base.healthScore}/100 (${diff.base.healthBand ?? diff.base.healthGrade ?? ''})`
+      : 'Omitted';
+  const headScoreStr =
+    diff.head.healthScore !== null
+      ? `**${diff.head.healthScore}/100 (${diff.head.healthBand ?? diff.head.healthGrade ?? ''})**`
+      : 'Omitted';
+  const deltaScoreStr =
+    diff.deltas.healthScore !== null
+      ? `${diff.deltas.healthScore >= 0 ? '+' : ''}${diff.deltas.healthScore} pts`
+      : '—';
+
   lines.push('| Metric | Base | Head | Delta |');
   lines.push('| :--- | ---: | ---: | ---: |');
   lines.push(
@@ -55,14 +73,9 @@ export function renderDiffMarkdown(diff: BundleDiff, topN = 10): string {
   lines.push(
     `| **Archive Size** | ${formatBytes(diff.base.sizes.archiveSize)} | ${formatBytes(diff.head.sizes.archiveSize)} | ${formatSignedBytes(diff.deltas.archiveSize)} (${formatSignedPercent(diff.deltas.archiveSizePercent)}) |`
   );
-  lines.push(
-    `| **Health Score** | ${diff.base.healthScore}/100 (${diff.base.healthGrade}) | **${diff.head.healthScore}/100 (${diff.head.healthGrade})** | ${diff.deltas.healthScore >= 0 ? '+' : ''}${diff.deltas.healthScore} pts |`
-  );
-  lines.push(
-    `| **Budget Status** | — | — | **${statusBadge}** |`
-  );
+  lines.push(`| **Health Score** | ${baseScoreStr} | ${headScoreStr} | ${deltaScoreStr} |`);
+  lines.push(`| **Budget Status** | — | — | **${statusBadge}** |`);
 
-  // Category deltas
   const nonZeroCats = diff.categories.filter((c) => c.baseDownload > 0 || c.headDownload > 0);
   if (nonZeroCats.length > 0) {
     lines.push('');
@@ -77,34 +90,37 @@ export function renderDiffMarkdown(diff: BundleDiff, topN = 10): string {
     }
   }
 
-  // Top changed files
   const topChanged: FileDiffEntry[] = [
     ...diff.addedFiles,
     ...diff.grownFiles,
     ...diff.shrunkFiles,
     ...diff.removedFiles,
-  ].sort((a, b) => Math.abs(b.compressedDelta) - Math.abs(a.compressedDelta));
+  ].sort(
+    (a, b) =>
+      Math.abs(b.compressedDelta) - Math.abs(a.compressedDelta) || a.path.localeCompare(b.path)
+  );
 
   if (topChanged.length > 0) {
     lines.push('');
-    lines.push(`### Top Changed Files (showing ${Math.min(topN, topChanged.length)} of ${topChanged.length})`);
+    lines.push(
+      `### Top Changed Files (showing ${Math.min(topN, topChanged.length)} of ${topChanged.length})`
+    );
     lines.push('');
     lines.push(...renderFileTable(topChanged, topN));
   }
 
-  // Optimization tips (collapsible)
   const findings = diff.headAnalysis.audit.findings;
   if (findings.length > 0 || diff.newFindings.length > 0) {
     lines.push('');
     lines.push(
-      `<details><summary>Optimization Tips — ${findings.length} finding${findings.length === 1 ? '' : 's'} (reclaimable: ~${formatBytes(diff.headAnalysis.audit.totalReclaimableBytes)})</summary>`
+      `<details><summary>Optimization Tips — ${findings.length} finding${findings.length === 1 ? '' : 's'} (reclaimable: ~${formatBytes(diff.headAnalysis.audit.summary.reclaimableDownloadBytes)})</summary>`
     );
     lines.push('');
     if (diff.newFindings.length > 0) {
       lines.push('#### New Regressions Introduced in This PR');
       for (const f of diff.newFindings) {
         lines.push(
-          `- **[${f.severity.toUpperCase()}] ${f.title}** (~${formatBytes(f.reclaimableBytes)} reclaimable) — ${f.recommendation}`
+          `- **[${f.severity.toUpperCase()}] ${f.title}** (\`${f.ruleId}\`, ~${formatBytes(f.netReclaimableDownloadBytes)} reclaimable) — ${f.fix.summary}`
         );
       }
       lines.push('');
@@ -112,9 +128,9 @@ export function renderDiffMarkdown(diff: BundleDiff, topN = 10): string {
     lines.push('#### All Active Recommendations');
     for (const f of findings) {
       lines.push(
-        `- **[${f.severity.toUpperCase()}] ${f.title}** (~${formatBytes(f.reclaimableBytes)} download / ~${formatBytes(f.reclaimableInstallBytes)} install)`
+        `- **[${f.severity.toUpperCase()}] ${f.title}** (\`${f.ruleId}\`, ~${formatBytes(f.netReclaimableDownloadBytes)} download / ~${formatBytes(f.netReclaimableInstallBytes)} install)`
       );
-      lines.push(`  - *Fix:* ${f.recommendation}`);
+      lines.push(`  - *Fix:* ${f.fix.summary}`);
     }
     lines.push('');
     lines.push('</details>');

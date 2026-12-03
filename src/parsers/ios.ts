@@ -421,16 +421,21 @@ export function parseIosBundle(reader: BundleReader, format: BundleFormat): Pars
     minOsVersion,
     executableName,
     appBundlePath: appPrefix ? appPrefix.replace(/\/$/, '') : path.basename(reader.sourcePath),
-    binaries,
+    binaries: binaries.sort((a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)),
     frameworks: Array.from(frameworkMap.values()).sort(
-      (a, b) => b.compressedSize - a.compressedSize
+      (a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)
     ),
     extensions: Array.from(extensionMap.values()).sort(
-      (a, b) => b.compressedSize - a.compressedSize
+      (a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)
     ),
-    assetsCars,
+    assetsCars: assetsCars
+      .map((car) => ({
+        ...car,
+        namedAssets: [...car.namedAssets].sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      .sort((a, b) => b.compressedSize - a.compressedSize || a.path.localeCompare(b.path)),
     localizations: Array.from(localeMap.values()).sort(
-      (a, b) => b.compressedSize - a.compressedSize
+      (a, b) => b.compressedSize - a.compressedSize || a.locale.localeCompare(b.locale)
     ),
     estimatedArm64DownloadSize,
     estimatedArm64InstallSize,

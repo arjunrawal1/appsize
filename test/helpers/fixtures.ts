@@ -281,10 +281,21 @@ export function buildThinMachO64(opts: MachOBuildOptions = {}): Buffer {
     header.length + cmdBlob.length + nlistBlob.length + strBlob.length,
     opts.bodySize ?? 0
   );
-  const padding = Buffer.alloc(
-    Math.max(0, minTotal - (header.length + cmdBlob.length + nlistBlob.length + strBlob.length)),
-    0x90
+  const padLen = Math.max(
+    0,
+    minTotal - (header.length + cmdBlob.length + nlistBlob.length + strBlob.length)
   );
+  // Realistic ~50% compressible deterministic machine-code-like payload (instead of 99.8% compressible constant bytes)
+  const padding = Buffer.alloc(padLen);
+  let prng = (cpuType ^ padLen ^ 0x9e3779b9) >>> 0;
+  for (let i = 0; i < padLen; i++) {
+    if ((i & 0x1ff) < 0x100) {
+      prng = (Math.imul(1664525, prng) + 1013904223) >>> 0;
+      padding[i] = (prng >>> 24) & 0xff;
+    } else {
+      padding[i] = 0x90;
+    }
+  }
 
   return Buffer.concat([header, cmdBlob, nlistBlob, strBlob, padding]);
 }

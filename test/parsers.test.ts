@@ -111,8 +111,10 @@ describe('Mach-O parser', () => {
     expect(arch.hasBitcode).toBe(true);
     expect(arch.bitcodeSize).toBe(32_000);
     expect(arch.swiftMetadataSize).toBe(20_000);
-    expect(arch.swiftSections['__swift5_reflstr']).toBe(10_000);
-    expect(arch.swiftSections['__swift5_fieldmd']).toBe(10_000);
+    expect(arch.swiftSections).toEqual([
+      { name: '__swift5_fieldmd', size: 10_000 },
+      { name: '__swift5_reflstr', size: 10_000 },
+    ]);
   });
 
   it('distinguishes stripped Mach-O binaries with only external symbols', () => {

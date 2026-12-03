@@ -73,7 +73,7 @@ describe('Size limit parsing & diff engine', () => {
       maxIncreaseBytes: 100_000,
     });
     expect(diff.budget.passed).toBe(false);
-    expect(diff.newFindings.some((f) => f.rule === 'unstripped-elf')).toBe(true);
+    expect(diff.newFindings.some((f) => f.ruleId === 'binary/unstripped-elf')).toBe(true);
 
     const md = renderDiffMarkdown(diff);
     expect(md).toContain(STICKY_COMMENT_MARKER);

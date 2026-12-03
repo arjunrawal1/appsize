@@ -1,4 +1,10 @@
-import type { MachOArchInfo, MachOBinaryInfo, MachOSectionInfo, MachOSegmentInfo } from '../types.js';
+import type {
+  MachOArchInfo,
+  MachOBinaryInfo,
+  MachOSectionInfo,
+  MachOSegmentInfo,
+  MachOSwiftSectionInfo,
+} from '../types.js';
 
 const FAT_MAGIC = 0xcafebabe;
 const FAT_MAGIC_64 = 0xcafebabf;
@@ -127,7 +133,7 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
   const { arch, isSimulatorOrLegacy } = cpuTypeToArch(cpuType, cpuSubtype);
 
   const segments: MachOSegmentInfo[] = [];
-  const swiftSections: Record<string, number> = {};
+  const swiftSectionMap = new Map<string, number>();
   let swiftMetadataSize = 0;
   let hasBitcode = false;
   let bitcodeSize = 0;
@@ -163,7 +169,7 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
         sections.push({ name: sectname, segment: secSeg, size: secSize });
 
         if (SWIFT_METADATA_SECTIONS.has(sectname)) {
-          swiftSections[sectname] = (swiftSections[sectname] ?? 0) + secSize;
+          swiftSectionMap.set(sectname, (swiftSectionMap.get(sectname) ?? 0) + secSize);
           swiftMetadataSize += secSize;
         }
         if (secSeg === '__LLVM' || sectname === '__bitcode' || sectname === '__bundle') {
@@ -194,7 +200,7 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
         sections.push({ name: sectname, segment: secSeg, size: secSize });
 
         if (SWIFT_METADATA_SECTIONS.has(sectname)) {
-          swiftSections[sectname] = (swiftSections[sectname] ?? 0) + secSize;
+          swiftSectionMap.set(sectname, (swiftSectionMap.get(sectname) ?? 0) + secSize);
           swiftMetadataSize += secSize;
         }
         if (secSeg === '__LLVM' || sectname === '__bitcode' || sectname === '__bundle') {
@@ -246,6 +252,10 @@ function parseThinSlice(buf: Buffer, sliceOffset: number, sliceSize: number): Ma
 
     cursor += cmdsize;
   }
+
+  const swiftSections: MachOSwiftSectionInfo[] = Array.from(swiftSectionMap.entries())
+    .map(([name, size]) => ({ name, size }))
+    .sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
 
   return {
     arch,

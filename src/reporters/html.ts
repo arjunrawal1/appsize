@@ -26,7 +26,15 @@ interface HtmlTreemapPayload {
   healthGrade: string;
   reclaimableBytes: number;
   reclaimableInstallBytes: number;
-  findings: BundleAnalysis['audit']['findings'];
+  findings: Array<{
+    id: string;
+    ruleId: string;
+    severity: string;
+    title: string;
+    reclaimableBytes: number;
+    recommendation: string;
+    files: Array<{ path: string; size: number }>;
+  }>;
   categories: BundleAnalysis['categories'];
   files: Array<{
     path: string;
@@ -58,11 +66,19 @@ function buildInspectPayload(analysis: BundleAnalysis): HtmlTreemapPayload {
       installSize: analysis.sizes.installSize,
       archiveSize: analysis.sizes.archiveSize,
     },
-    healthScore: analysis.audit.score,
-    healthGrade: analysis.audit.grade,
-    reclaimableBytes: analysis.audit.totalReclaimableBytes,
-    reclaimableInstallBytes: analysis.audit.totalReclaimableInstallBytes,
-    findings: analysis.audit.findings,
+    healthScore: analysis.audit.score ?? 0,
+    healthGrade: analysis.audit.band ?? analysis.audit.grade ?? 'N/A',
+    reclaimableBytes: analysis.audit.summary.reclaimableDownloadBytes,
+    reclaimableInstallBytes: analysis.audit.summary.reclaimableInstallBytes,
+    findings: analysis.audit.findings.map((f) => ({
+      id: f.id,
+      ruleId: f.ruleId,
+      severity: f.severity,
+      title: f.title,
+      reclaimableBytes: f.netReclaimableDownloadBytes,
+      recommendation: f.fix.summary,
+      files: f.files.map((x) => ({ path: x.path, size: x.downloadBytes })),
+    })),
     categories: analysis.categories,
     files: analysis.files.map((f) => ({
       path: f.path,
@@ -92,11 +108,19 @@ function buildDiffPayload(diff: BundleDiff): HtmlTreemapPayload {
       downloadDelta: diff.deltas.downloadSize,
       installDelta: diff.deltas.installSize,
     },
-    healthScore: diff.head.healthScore,
-    healthGrade: diff.head.healthGrade,
-    reclaimableBytes: diff.headAnalysis.audit.totalReclaimableBytes,
-    reclaimableInstallBytes: diff.headAnalysis.audit.totalReclaimableInstallBytes,
-    findings: diff.headAnalysis.audit.findings,
+    healthScore: diff.head.healthScore ?? 0,
+    healthGrade: diff.head.healthBand ?? diff.head.healthGrade ?? 'N/A',
+    reclaimableBytes: diff.headAnalysis.audit.summary.reclaimableDownloadBytes,
+    reclaimableInstallBytes: diff.headAnalysis.audit.summary.reclaimableInstallBytes,
+    findings: diff.headAnalysis.audit.findings.map((f) => ({
+      id: f.id,
+      ruleId: f.ruleId,
+      severity: f.severity,
+      title: f.title,
+      reclaimableBytes: f.netReclaimableDownloadBytes,
+      recommendation: f.fix.summary,
+      files: f.files.map((x) => ({ path: x.path, size: x.downloadBytes })),
+    })),
     categories: diff.headAnalysis.categories,
     files: diff.headAnalysis.files.map((f) => {
       const change = deltaMap.get(f.path);
@@ -340,6 +364,8 @@ function renderHtmlShell(payload: HtmlTreemapPayload): string {
     padding: 2px 6px;
     border-radius: 4px;
   }
+  .sev-error { background: rgba(248, 113, 113, 0.2); color: #fca5a5; }
+  .sev-warn { background: rgba(251, 191, 36, 0.2); color: #fde68a; }
   .sev-critical { background: rgba(248, 113, 113, 0.2); color: #fca5a5; }
   .sev-high { background: rgba(251, 146, 60, 0.2); color: #fdba74; }
   .sev-medium { background: rgba(251, 191, 36, 0.2); color: #fde68a; }

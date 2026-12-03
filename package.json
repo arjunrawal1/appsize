@@ -45,6 +45,7 @@
   },
   "files": [
     "dist",
+    "schemas",
     "LICENSE",
     "README.md",
     "SKILL.md"

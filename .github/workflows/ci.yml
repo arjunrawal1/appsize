@@ -8,12 +8,17 @@ on:
 
 jobs:
   test:
-    name: Typecheck, Build & Test (Node ${{ matrix.node }} / ${{ matrix.os }})
+    name: Typecheck, Build, Test & Smoke (Node ${{ matrix.node }} / ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 22]
+        include:
+          - os: ubuntu-latest
+            node: 20
+          - os: ubuntu-latest
+            node: 22
+          - os: macos-latest
+            node: 22
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,3 +40,9 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Smoke tests
+        run: bash scripts/smoke-test.sh
+
+      - name: Hygiene check
+        run: bash scripts/hygiene-check.sh
