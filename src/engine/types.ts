@@ -11,6 +11,7 @@ import type {
   FileEntryReport,
   FindingFile,
   FindingFix,
+  FixKind,
   FlutterMetadata,
   IosMetadata,
   Platform,
@@ -61,6 +62,7 @@ export interface RuleMetadata {
   rationale: string;
   detection: string;
   remediation: string;
+  fixKind: FixKind;
   docs: string;
 }
 

@@ -1,81 +1,151 @@
 # appsize
 
-Open-source mobile app bundle size analyzer, optimization auditor, interactive HTML treemap generator, and GitHub PR size-diff CLI for **iOS** (`.ipa`, `.xcarchive`, `.app`) and **Android** (`.aab`, `.apk`).
+**Local-first, offline mobile app bundle size analyzer, 5-pillar diagnostic engine, zero-CDN interactive HTML treemap, and GitHub PR size-diff CLI** for **iOS** (`.ipa`, `.xcarchive`, `.app`), **Android** (`.aab`, `.apk`), **React Native / Expo**, and **Flutter**.
 
-Pure TypeScript & Node.js (>= 20) with **zero native dependencies** and **zero runtime dependencies** — runs identically on macOS and Linux CI runners without Xcode or the Android SDK.
+Built in pure TypeScript on Node.js `>= 20` with **zero runtime dependencies**, **zero native addons**, and **zero telemetry** — runs identically on Linux CI runners and macOS laptops without Xcode, `actool`, `otool`, `bundletool`, or the Android SDK.
+
+---
 
 ## Quickstart
 
 ```bash
-# Inspect an iOS or Android bundle
-npx appsize inspect MyApp.ipa
+# Inspect any iOS or Android bundle (shorthand or `inspect`)
+npx appsize MyApp.ipa
 npx appsize inspect MyApp.xcarchive --html treemap.html
-npx appsize inspect app-release.aab --json > base.json
+npx appsize inspect app-release.aab --json --json-out base-appsize.json
 
-# Diff two builds (bundles, JSON snapshots, or a mix of both)
-npx appsize diff base.json MyApp-pr.ipa --max-increase 500KB --markdown
+# Print just the 0–100 Size Health Score
+npx appsize inspect MyApp.ipa --score
 
-# Scaffold a GitHub Actions PR size-gate workflow
-npx appsize init-ci
+# Deep-dive a finding (by rank, rule ID, fingerprint prefix, or file path)
+npx appsize why 1 MyApp.ipa
+npx appsize why binary/unstripped-macho MyApp.ipa
+
+# Diff two builds (bundles, saved schemaVersion 1 JSON snapshots, or a mix)
+npx appsize diff base-appsize.json MyApp-pr.ipa --max-increase 500KB --min-score 80
+npx appsize diff main.aab pr.aab --markdown --html diff-treemap.html
+
+# Inspect or configure rules in appsize.config.json
+npx appsize rules list
+npx appsize rules explain elf-16kb-alignment
+
+# Scaffold a turnkey GitHub Actions PR size-gate workflow
+npx appsize init-ci --platform both --baseline artifact
+
+# Install the coding-agent skill (Cursor, Claude Code, Codex, OpenCode)
+npx appsize install-skill
 ```
 
-## Terminal Output Preview
+---
+
+## Terminal Output
 
 ```text
-appsize inspect — DemoApp (DemoApp.ipa)
+✔ Inspected ShopApp-pr.ipa (iOS · 19 files · com.example.shopapp 3.4.0 (418) · minOS 16.0) in 0.04s
 ────────────────────────────────────────────────────────────────────────────
-Platform: IOS (ipa)  •  Files: 42  •  Bundle ID: com.example.demo  •  Version: 2.4.0 (142)  •  Min iOS: 16.0
-
-  Est. Download (arm64)       18.42 MB    Archive Size          26.15 MB
-  Est. Install (arm64)        41.10 MB    Health Score          64/100 (Grade D)
-  Reclaimable Savings          9.84 MB (14.20 MB install)
+  Thinned Download (arm64)       8.72 MB    Raw Archive             9.86 MB
+    └ raw thinned: 8.67 MB + FairPlay __TEXT est.: +47.7 KB
+  Thinned Install (arm64)        8.88 MB    Size Health Score  72 / 100 Fair
+  Reclaimable Savings            3.44 MB (3.52 MB install)
+  Binary 44 · Assets 74 · Packaging 90 · Dependencies 100 · Duplication 62
+  Top 3 fixes bring the score to 88 (reclaiming 2.04 MB download / 2.10 MB install).
 
 Category Breakdown
   Category                      Download     Install   Share  Distribution
-  Executables & Code             7.80 MB    18.40 MB   42.3%  ███████░░░░░░░░░
-  Frameworks & Native Libs       5.20 MB    12.10 MB   28.2%  █████░░░░░░░░░░░
-  Assets & Media                 3.95 MB     7.60 MB   21.4%  ███░░░░░░░░░░░░░
-  App Extensions & Plugins       1.12 MB     2.30 MB    6.1%  █░░░░░░░░░░░░░░░
+  Executables & Code             4.37 MB     4.58 MB   44.4%  ███████░░░░░░░░░
+  Frameworks & Native Libs       2.32 MB     2.32 MB   23.5%  ████░░░░░░░░░░░░
+  Assets & Media                 1.63 MB     1.63 MB   16.5%  ███░░░░░░░░░░░░░
+  App Extensions & Plugins       1.30 MB     1.30 MB   13.2%  ██░░░░░░░░░░░░░░
+  Debug Artifacts               161.2 KB    161.1 KB    1.6%  ░░░░░░░░░░░░░░░░
+  Resources & Config             85.0 KB    118.7 KB    0.8%  ░░░░░░░░░░░░░░░░
+  Localization                     192 B     26.6 KB    0.0%  ░░░░░░░░░░░░░░░░
 
-Optimization Audit (4 findings)
-  [CRITICAL] Unused simulator/legacy Mach-O slices (x86_64) (save ~7.73 MB)
-             Fix: Strip unused slices with `lipo -remove <arch>` or distribute SDKs as XCFrameworks.
-  [HIGH]     2 duplicate files across 2 SHA-256 groups (save ~1.24 MB)
-             Fix: Deduplicate shared assets into a single shared resource bundle/framework.
+Findings (9 shown of 9: 5 error, 4 warning)
+  1. ✖ Unused simulator/legacy Mach-O slices (x86_64) binary/unused-macho-slices (-9.7 pts)
+     Save 1.18 MB download / 1.24 MB install
+     • ShopApp 1.18 MB (slice: x86_64)
+     Fix: Strip unused slices with `lipo -remove <arch>` or adopt XCFrameworks so Xcode embeds only arm64 device slices.
+  2. ✖ 1 framework duplicated inside app extensions duplication/duplicate-frameworks-in-extensions (-3.2 pts)
+     Save 556.3 KB download / 556.6 KB install
+     • PlugIns/OrderWidget.appex/Frameworks/AnalyticsKit.framework/AnalyticsKit 556.3 KB (duplicate of AnalyticsKit.framework)
+     Fix: Link extensions with `@rpath` pointing to `../../Frameworks` and set "Do Not Embed" on shared frameworks in app extension targets.
+  3. ⚠ 2 oversized loose PNG/JPEG images (>= 100 KB) assets/oversized-loose-images (-3.0 pts)
+     Save 322.3 KB download / 322.3 KB install
+     • Assets/onboarding-hero.png 225.6 KB (PNG (55% est. savings))
+     • Assets/product-placeholder.png 96.7 KB (PNG (55% est. savings))
+     Fix: Move images into Asset Catalogs (`Assets.car`) with HEIF/lossy compression or convert large photos to HEIC/WebP.
 ```
 
-## Features
+---
 
-- **Zero-dependency Archive Reader**: Fast ZIP/ZIP64 central-directory parser with selective entry decompression plus recursive `.xcarchive` and `.app` directory inspection.
-- **Deep iOS Analysis (no Xcode needed)**:
-  - Binary (`bplist00`) & XML `Info.plist` parser.
-  - Pure-TS Mach-O parser for thin 32/64-bit and fat universal binaries: detects unused simulator (`x86_64`/`i386`) and legacy (`armv7`) slices, inspects `__TEXT`/`__DATA`/`__LINKEDIT` segments, flags unstripped `LC_SYMTAB` symbol tables, measures Swift reflection metadata (`__swift5_types`, `__swift5_reflstr`, `__swift5_fieldmd`, `__swift5_assocty`), and detects deprecated `__LLVM` bitcode.
-  - Apple BOM / CoreUI `Assets.car` parser reporting catalog size, block/rendition counts, and named assets with safe fallback on unfamiliar CoreUI variants.
-  - Embedded `.framework` and `.appex` extension breakdown + thinned arm64 download & install size estimation.
-- **Deep Android Analysis (no Android SDK needed)**:
-  - `.aab` and `.apk` structure breakdown (`res/`, `assets/`, `resources.arsc`, `kotlin/`, `META-INF/`).
-  - Pure-TS DEX header parser (version, file size, method/string/type/class counts, multidex count).
-  - Pure-TS ELF 32/64-bit section parser across all native ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) detecting unstripped `.symtab` and `.debug_*` DWARF sections.
-- **Optimization Auditor & 0–100 Health Score**:
-  - SHA-256 duplicate file detection across the entire bundle (including `.app` + `.appex` duplicates).
-  - Unused Mach-O slices, multi-ABI universal APK bloat, unstripped Mach-O & ELF binaries, embedded bitcode, accidentally bundled debug artifacts (`.dSYM`, `.map`, `.bc`, `*.a`), oversized loose PNG/JPEG, uncompressed WAV/AIFF/BMP, legacy `@1x` assets, duplicate frameworks across extensions, and localization bloat.
-- **Flexible Diff Engine & CI Budget Gate**:
-  - Diff two bundles, two `--json` snapshots, or a saved baseline JSON against a freshly built bundle.
-  - Enforce `--max-increase <size>` (bytes like `500KB`/`2MB` or percent like `5%`) and `--max-size <size>` with exit code `1` on breach.
-- **Interactive HTML Treemap**:
-  - Self-contained single HTML file with zero external CDN requests, squarified zoomable treemap, breadcrumbs, search, Download/Install toggle, category filtering, and optimization sidebar.
+## Interactive Zero-CDN HTML Treemaps
 
-## GitHub Action
+Every `--html` report is a **single self-contained HTML file** with inline CSS and JavaScript and zero external requests — open it offline or straight from a GitHub Actions artifact download. Click inside `Assets.car`, Mach-O binaries, or Android `.dex` files to drill into virtual rendition, segment/Swift metadata, and Java/Kotlin package sub-nodes, or click any finding in the sidebar to highlight affected tiles.
 
-Add automated PR size-diff comments and CI budget enforcement with the built-in composite action:
+### Inspect Mode (`appsize inspect MyApp.ipa --html report.html`)
+
+![appsize interactive inspect HTML treemap](docs/assets/treemap-inspect.png)
+
+### Diff Mode (`appsize diff main.ipa pr.ipa --html diff.html`)
+
+![appsize interactive diff HTML treemap](docs/assets/treemap-diff.png)
+
+---
+
+## Key Capabilities
+
+- **100% Offline, Zero Telemetry & Zero Runtime Dependencies:** Binaries never leave your machine or CI runner. Every parser, scorer, schema, and HTML treemap runs locally on Node.js standard library modules alone (`node:fs`, `node:path`, `node:zlib`, `node:crypto`).
+- **Deep iOS Binary Parsing (no Xcode needed):**
+  - Full `BOMStore` / CoreUI `Assets.car` rendition decoder (`CARHEADER`, `KEYFORMAT`, `FACETKEYS`, `APPEARANCEKEYS`, 184-byte `ISTC` headers, `LZFSE`/`DEEPMAP2`/`JPEG`/`HEIF`/`PDF`/`COLOR`/`MULTISIZED` encodings, `@1x`/`@2x`/`@3x` thinning buckets).
+  - Deep 32/64-bit thin & FAT/FAT64 Mach-O parser: `LC_BUILD_VERSION` (including Apple Silicon `arm64` iOS Simulator slice detection), `LC_SYMTAB`/`LC_DYSYMTAB`, `LC_LOAD_DYLIB`/`LC_RPATH`, `LC_ENCRYPTION_INFO_64`, `LC_CODE_SIGNATURE` entitlements, `LC_FUNCTION_STARTS`, Swift (`__swift5_*`) & ObjC sections, and deprecated `__LLVM` bitcode.
+  - Binary (`bplist00`) & XML `Info.plist` + `embedded.mobileprovision` parser, plus App Store `arm64` thinning and FairPlay `__TEXT` encryption overhead estimation.
+- **Deep Android Binary Parsing (no Android SDK needed):**
+  - Pure-TS protobuf wire decoder for `.aab` `BundleConfig.pb` (ABI/density/language splits), protobuf `AndroidManifest.xml`, and `resources.pb`, plus APK binary XML (`AXML`) and `resources.arsc` parsers.
+  - Full DEX (035–041) table parser with Java/Kotlin package-prefix size attribution and R8/ProGuard obfuscation detection.
+  - 32/64-bit ELF parser verifying Android 15+ **16 KB `PT_LOAD` page alignment (`p_align >= 16384`)**, `.symtab`/`.debug_*` symbols, `DT_NEEDED` libraries, and ZIP compression vs `extractNativeLibs` alignment.
+- **React Native / Expo & Flutter Awareness:**
+  - Hermes `.hbc` bytecode parser (v84–v98+, function/string counts, trailing debug-info table detection), plain JS minification analysis, sourcemap detection, and dual JS engine (Hermes + JSC) detection.
+  - Flutter `App.framework`/`libapp.so` DWARF debug-info detection (`--split-debug-info`), `flutter_assets/` manifests, `NOTICES.Z`, shaders, icon font tree-shaking checks, and cross-layer duplicate asset detection.
+- **5 Pillars, 32 Rules & Calibrated 0–100 Size Health Score:**
+  - Rules organized across **Binary (0.25)**, **Assets (0.25)**, **Packaging (0.20)**, **Dependencies (0.15)**, and **Duplication (0.15)** — see the full auto-generated [Rule Reference (`docs/rules.md`)](docs/rules.md).
+  - 4-tier non-double-counting `ByteOwnershipLedger` guarantees `sum(netReclaimableDownloadBytes) === reclaimableDownloadBytes <= downloadSize`.
+  - Anti-gaming `acceptedPoints` tracking and automatic **"Top 3 fixes bring the score from X to Y"** projection.
+- **Rename-Aware Diff Engine & Draft 2020-12 JSON Contracts:**
+  - Pairs renamed/moved files via SHA-256 (`renamedFiles`) and computes structural deltas across `Assets.car` renditions, iOS frameworks/extensions, Android DEX packages, and native ABIs.
+  - Strictly deterministic integer `schemaVersion: 1` camelCase JSON validated against checked-in Draft 2020-12 schemas (`schemas/report.schema.json`, `schemas/diff.schema.json`, `schemas/appsize.config.schema.json`).
+
+---
+
+## Real-World Validation & Benchmarks
+
+Validated against **11 real compiled release bundles** across Xcode Swift 6 iOS (`.xcarchive`/`.ipa`), open-source Android (`.apk`/`.aab`), Flutter, and React Native / Hermes:
+
+| Metric | Result |
+| :--- | :--- |
+| Native-tool cross-check (`assetutil`, `otool`, `size`, `lipo`, `codesign`, ELF/DEX/ZIP) | **`0.00%` discrepancy** across all verified fields |
+| False-positive rate across 11 real-world bundles (36 findings triaged) | **`0.0%` (`0` wrong findings)**; clean release iOS `.ipa` scores **`100 / 100 Good`** |
+| ~45 MB Flutter `.apk` (`inspect --json`) | **0.22s** wall-clock · **112 MB** peak RSS |
+| ~204 MB React Native / Hermes `.apk` (168 `.so` libs, `inspect --json`) | **0.57s** wall-clock · **197 MB** peak RSS |
+| Saved JSON snapshot diff (`diff base.json head.json`) | **0.08s** wall-clock · **53 MB** peak RSS |
+
+---
+
+## GitHub Action Quickstart
+
+Drop the built-in composite action into your workflow for turnkey baseline snapshotting on `main`, sticky PR comments (`<!-- appsize-pr-comment -->` or per-platform `comment-id`), HTML treemap artifacts, and budget gating:
 
 ```yaml
 name: App Size Check
+
 on:
+  push:
+    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
+  actions: read
   pull-requests: write
 
 jobs:
@@ -83,83 +153,134 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: arjunrawal1/appsize@main
+
+      # Build or download your .ipa, .xcarchive, .aab, or .apk here
+
+      - name: Save baseline snapshot on main
+        if: github.event_name == 'push'
+        uses: arjunrawal1/appsize@v1
         with:
-          base: base-appsize.json
           head: build/app-release.aab
+          baseline-strategy: artifact
+          baseline-artifact-name: appsize-baseline-android
+          save-baseline-artifact: true
+
+      - name: Diff against main & comment on PR
+        if: github.event_name == 'pull_request'
+        uses: arjunrawal1/appsize@v1
+        with:
+          head: build/app-release.aab
+          baseline-strategy: artifact
+          baseline-artifact-name: appsize-baseline-android
           max-increase: 500KB
-          max-size: 50MB
+          max-size: 40MB
+          min-score: 80
+          fail-on: error
           html-report: appsize-diff.html
           upload-html-artifact: true
           comment: true
+          comment-id: android
 ```
 
-The action posts and updates a single sticky PR comment (`<!-- appsize-pr-comment -->`) with summary deltas, category breakdowns, top changed files, and collapsible optimization tips, and fails the check if any budget threshold is exceeded.
+Run `npx appsize init-ci --platform both --baseline artifact` to generate a ready-to-use multi-platform workflow automatically.
+
+---
+
+## Configuration (`appsize.config.json`)
+
+`appsize` discovers `appsize.config.jsonc`, `appsize.config.json`, or `.appsizerc.json` walking upward from your working directory (comments and trailing commas supported):
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/arjunrawal1/appsize/main/schemas/appsize.config.schema.json",
+  "failOn": "error",
+  "budgets": {
+    "maxDownloadSize": "45MB",
+    "maxInstallSize": "110MB",
+    "maxIncrease": "500KB",
+    "maxIncreasePercent": 3,
+    "minScore": 80,
+    "categories": {
+      "assets": { "maxDownloadSize": "12MB", "maxIncrease": "250KB" }
+    }
+  },
+  "pillars": {
+    "Binary": "error",
+    "Assets": "warn",
+    "Packaging": "error",
+    "Dependencies": "warn",
+    "Duplication": "error"
+  },
+  "rules": {
+    "binary/swift-reflection-metadata": "off",
+    "assets/oversized-loose-images": "error"
+  },
+  "ignore": {
+    "paths": ["Frameworks/LegacySDK.framework/**"],
+    "tags": ["fonts"],
+    "findings": [
+      {
+        "id": "binary/swift-reflection-metadata",
+        "reason": "Mirror reflection required by analytics serializer",
+        "expires": "2027-06-01"
+      }
+    ]
+  }
+}
+```
+
+---
+
+## Coding Agent Skill (`appsize install-skill`)
+
+`appsize` ships with a built-in [`SKILL.md`](SKILL.md) teaching coding agents the full `inspect --json` -> `why <id>` -> fix -> `diff before.json after.ipa` loop, and automatically emits a compact guidance header when running inside coding agent environments.
+
+Install the skill into your project or global agent directory:
+
+```bash
+# Auto-detect installed coding agents (defaults to Cursor)
+npx appsize install-skill
+
+# Install for specific or all supported agents (cursor, claude, codex, opencode)
+npx appsize install-skill --target all --project
+npx appsize install-skill --target cursor,claude --global
+
+# Preview paths without writing files, or overwrite an existing copy
+npx appsize install-skill --target all --dry-run
+npx appsize install-skill --target cursor --force
+```
+
+---
 
 ## CLI Reference
 
 | Command | Description |
 | :--- | :--- |
-| `appsize inspect <path>` | Analyze an `.ipa`, `.xcarchive`, `.app`, `.aab`, or `.apk` |
+| `appsize inspect <path>` / `appsize <path>` | Analyze an `.ipa`, `.xcarchive`, `.app`, `.aab`, or `.apk` |
 | `appsize diff <base> <head>` | Compare two bundles, two `--json` snapshots, or a mix of both |
-| `appsize init-ci` | Generate `.github/workflows/appsize.yml` |
+| `appsize why <target> <bundle>` | Deep-dive a finding (by 1-based rank, rule ID, fingerprint prefix) or file path |
+| `appsize rules list\|explain\|set\|enable\|disable\|category\|ignore-tag\|unignore-tag` | Inspect or edit rule configuration in `appsize.config.json` |
+| `appsize init-ci` | Scaffold `.github/workflows/appsize.yml` (`--platform`, `--baseline`) |
+| `appsize install-skill` | Install `SKILL.md` for Cursor, Claude Code, Codex, or OpenCode |
 
-### Flags
+### Exit Codes
 
-- `--json` — Emit structured JSON to stdout.
-- `--markdown` — Emit GitHub PR Markdown with sticky comment marker (for `diff`).
-- `--html [path]` — Write a self-contained interactive HTML treemap.
-- `--top <n>` — Number of top files to display (default: `10`).
-- `--max-increase <size>` — Fail with exit code `1` if download size increases by more than `<size>` (e.g. `500KB`, `2MB`, `5%`).
-- `--max-size <size>` — Fail with exit code `1` if download size exceeds `<size>` (e.g. `50MB`).
-- `--no-color` — Disable ANSI color codes.
+| Code | Meaning |
+| :---: | :--- |
+| `0` | Success: analysis/diff completed, all budgets passed, no blocking findings |
+| `1` | Gate failure: size/score/category budget breached or blocking finding triggered (`--fail-on`) |
+| `2` | Execution error: invalid arguments, malformed config, missing/corrupt bundle, or `--score` omitted |
+| `<code>` | Custom `--warning-exit-code <code>` when warnings exist without exit-1 failures |
 
-## Supported Formats
+---
 
-| Platform | Formats | Notes |
-| :--- | :--- | :--- |
-| iOS | `.ipa`, `.xcarchive`, `.app` | Estimates thinned `arm64` download & install size; scopes `.xcarchive` to `Products/Applications/*.app` |
-| Android | `.aab`, `.apk` | Estimates per-ABI split size for `.aab`; flags multi-ABI bloat on universal `.apk` |
-| Snapshots | `.json` | Produced by `appsize inspect --json`, usable as `<base>` or `<head>` in `appsize diff` |
+## Documentation & Contributing
 
-## Architecture
-
-```text
-src/
-├── archive/
-│   ├── zip.ts          # Zero-dep ZIP & ZIP64 central-directory reader + selective inflate
-│   └── reader.ts       # Unified reader for ZIP archives and .xcarchive/.app directories
-├── parsers/
-│   ├── bplist.ts       # Binary (bplist00) & XML Info.plist parser
-│   ├── macho.ts        # Pure-TS Mach-O thin 32/64 & fat universal parser
-│   ├── assets-car.ts   # Apple BOMStore / CoreUI Assets.car parser
-│   ├── ios.ts          # iOS bundle classifier, frameworks/extensions, arm64 thinning estimator
-│   ├── dex.ts          # Android DEX header parser
-│   ├── elf.ts          # Pure-TS 32/64-bit ELF section parser (.symtab & .debug_*)
-│   └── android.ts      # AAB/APK classifier, ABI breakdown & download/install estimator
-├── analyzer/
-│   ├── inspect.ts      # Bundle auto-detection & orchestration
-│   ├── audit.ts        # Optimization rules & 0–100 Health Score engine
-│   ├── categories.ts   # Category size aggregation
-│   └── diff.ts         # Bundle/snapshot diff engine & budget evaluator
-├── reporters/
-│   ├── format.ts       # Byte formatting, size-limit parser, ANSI colors
-│   ├── terminal.ts     # Colorized terminal output for inspect & diff
-│   ├── markdown.ts     # Sticky GitHub PR Markdown comment generator
-│   └── html.ts         # Self-contained squarified interactive HTML treemap
-├── cli.ts              # CLI entrypoint
-└── index.ts            # Programmatic TypeScript API
-```
-
-## Development
-
-```bash
-npm install
-npm run typecheck
-npm run build
-npm test
-```
+- [Complete Rule Reference (32 Rules across 5 Pillars)](docs/rules.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing Guide](CONTRIBUTING.md)
+- [Coding Agent Skill (`SKILL.md`)](SKILL.md)
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

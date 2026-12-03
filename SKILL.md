@@ -1,46 +1,158 @@
 ---
 name: appsize
-description: Inspect iOS (.ipa, .xcarchive, .app) and Android (.aab, .apk) mobile bundle sizes, audit optimization opportunities, generate interactive HTML treemaps, and diagnose or fix PR size regressions using the appsize CLI.
+description: Inspect iOS (.ipa, .xcarchive, .app) and Android (.aab, .apk) mobile bundle sizes (including React Native/Expo and Flutter), audit 32 rules across 5 pillars, compute 0-100 Size Health Scores, generate zero-CDN HTML treemaps, and diagnose or gate PR size regressions using the offline appsize CLI.
 ---
 
 # appsize — Coding Agent Skill
 
-Use `appsize` whenever you need to inspect a mobile app bundle, investigate an iOS/Android app size regression, enforce a CI size budget, or optimize binary/asset bloat without requiring Xcode or the Android SDK.
+Use `appsize` whenever you need to inspect a mobile app bundle, investigate an iOS/Android/React Native/Flutter size regression, enforce a CI size budget, or optimize binary, asset, packaging, dependency, or duplication bloat.
 
-## Quick Commands
+**Core guarantees:**
+- **100% offline & zero telemetry:** Never makes network requests, never uploads binaries, and computes every metric and score locally.
+- **Zero native dependencies & zero runtime npm dependencies:** Runs identically on Linux CI runners and macOS developer laptops without Xcode, `actool`, `otool`, `bundletool`, or the Android SDK.
+- **Deterministic Draft 2020-12 JSON contracts:** Every `--json` output uses integer `schemaVersion: 1`, 100% `camelCase` keys, and conforms to `schemas/report.schema.json`, `schemas/diff.schema.json`, and `schemas/appsize.config.schema.json`.
 
-### 1. Inspect a bundle and get actionable findings
+## Command Reference
+
+### 1. Inspect a bundle (`inspect` or shorthand `appsize <path>`)
 ```bash
-npx appsize inspect path/to/App.ipa
-npx appsize inspect path/to/App.xcarchive --html treemap.html
-npx appsize inspect path/to/app-release.aab --json > base-appsize.json
+npx appsize MyApp.ipa
+npx appsize inspect MyApp.xcarchive --verbose
+npx appsize inspect app-release.aab --json --json-out base-appsize.json
+npx appsize inspect MyApp.ipa --score
+npx appsize inspect MyApp.ipa --html treemap.html
+npx appsize inspect MyApp.ipa --category Binary,Assets --no-warnings
 ```
 
-### 2. Diff two builds (bundles, JSON snapshots, or mixed)
+Key flags:
+- `--config <path>` — Explicit `appsize.config.json` / `.jsonc` / `.appsizerc.json` (default: walk upward from cwd).
+- `--score` — Print only the numeric `0–100` headline Size Health Score (exits `2` if score is omitted due to `--category` or `--no-warnings`).
+- `--json`, `--json-out <path>`, `--json-compact` — Emit versioned `schemaVersion: 1` camelCase JSON.
+- `--html [out]` — Write a zero-CDN interactive HTML treemap with deep virtual nodes (`Assets.car` renditions, Mach-O segments/Swift metadata, Android DEX packages).
+- `--top <n>`, `--verbose`, `--quiet`, `--include-accepted`, `--thin-for <arch>`, `--fairplay-estimate` / `--no-fairplay-estimate`.
+
+### 2. Diff two builds (`diff`)
+Accepts any combination of `.ipa`, `.xcarchive`, `.app`, `.aab`, `.apk`, and saved `schemaVersion: 1` JSON snapshots. Automatically pairs renamed/moved files by SHA-256 hash (`renamedFiles`).
+
 ```bash
-npx appsize diff base-appsize.json build/App.ipa --max-increase 500KB
-npx appsize diff main.aab pr.aab --markdown --html diff-treemap.html
+npx appsize diff base-appsize.json build/MyApp.ipa --max-increase 500KB --min-score 80
+npx appsize diff main.aab pr.aab --markdown --comment-id android --html diff-treemap.html
+npx appsize diff base.json head.apk --json --fail-on error
 ```
 
-### 3. Bootstrap GitHub Actions CI gating
+Key diff & gating flags:
+- `--markdown` / `--md` and `--comment-id <tag>` — Sticky GitHub PR comment Markdown (`<!-- appsize-pr-comment:<tag> -->`).
+- `--max-size <size>`, `--max-install-size <size>` — Absolute download/install budgets (e.g. `50MB`, `110MB`).
+- `--max-increase <size|%>`, `--max-install-increase <size|%>` — Delta budgets (e.g. `500KB`, `2MB`, `5%`).
+- `--min-score <0-100>` — Minimum Size Health Score gate.
+- `--fail-on <error|warning|none>` (alias `--blocking`) and `--warning-exit-code <code>`.
+- `--no-renames` — Disable SHA-256 rename/move pairing.
+
+### 3. Deep-dive a finding or file (`why`)
+Resolve a finding by 1-based rank, rule ID (full or short name), fingerprint prefix, or bundle file path:
+
 ```bash
-npx appsize init-ci
+npx appsize why 1 MyApp.ipa
+npx appsize why binary/unstripped-macho MyApp.ipa --json
+npx appsize why unstripped-elf app-release.apk
+npx appsize why Payload/MyApp.app/Assets.car MyApp.ipa
 ```
 
-## Workflow for Fixing Size Regressions
+Prints exact evidence, byte & headline score impact, affected files, step-by-step fix instructions, and rule documentation link.
 
-1. **Run structured inspection** with `--json` (or `diff --json`) to read exact file-level deltas and ranked audit findings:
+### 4. Inspect and configure rules (`rules`)
+```bash
+npx appsize rules list
+npx appsize rules list --category Binary --platform ios --json
+npx appsize rules list --tag flutter
+npx appsize rules explain elf-16kb-alignment
+npx appsize rules set assets/oversized-loose-images error
+npx appsize rules disable binary/swift-reflection-metadata
+npx appsize rules enable binary/swift-reflection-metadata --severity warn
+npx appsize rules category Duplication error
+npx appsize rules ignore-tag fonts
+npx appsize rules unignore-tag fonts
+```
+
+### 5. Bootstrap CI and install coding agent skills (`init-ci`, `install-skill`)
+```bash
+npx appsize init-ci --platform both --baseline artifact
+npx appsize install-skill --target all --project --dry-run
+npx appsize install-skill --target cursor --global
+```
+
+## 5 Pillars & 32 Rules
+
+Every reclaimable byte is tracked in a 4-tier non-double-counting `ByteOwnershipLedger` so `sum(netReclaimableDownloadBytes) === audit.summary.reclaimableDownloadBytes <= sizes.downloadSize`.
+
+| Pillar | Weight | Rules (32 total) |
+| :--- | :---: | :--- |
+| **Binary** | 0.25 | `binary/unused-macho-slices`, `binary/unstripped-macho`, `binary/embedded-bitcode`, `binary/swift-reflection-metadata`, `binary/unstripped-elf`, `binary/elf-16kb-alignment`, `binary/unobfuscated-dex`, `binary/flutter-unsplit-debug-info` |
+| **Assets** | 0.25 | `assets/uncompressed-media`, `assets/oversized-loose-images`, `assets/unused-1x-assets`, `assets/asset-catalog-uncompressed-renditions`, `assets/unoptimized-video-audio`, `assets/oversized-fonts`, `assets/unminified-data-files`, `assets/android-multi-density-drawables` |
+| **Packaging** | 0.20 | `packaging/debug-artifacts`, `packaging/multi-abi-universal-apk`, `packaging/android-extract-native-libs-mismatch`, `packaging/localization-bloat`, `packaging/rn-js-instead-of-hermes`, `packaging/rn-hermes-debug-info`, `packaging/aab-splits-disabled` |
+| **Dependencies** | 0.15 | `dependencies/excessive-dynamic-frameworks`, `dependencies/unused-swift-stdlib-copy`, `dependencies/rn-dual-js-engine`, `dependencies/android-meta-inf-kotlin-bloat`, `dependencies/heavy-third-party-sdk` (unscored hotspot) |
+| **Duplication** | 0.15 | `duplication/duplicate-frameworks-in-extensions`, `duplication/duplicate-files`, `duplication/duplicate-assets-car-and-loose`, `duplication/rn-flutter-cross-layer-assets` |
+
+See `docs/rules.md` for complete rule rationale, detection mechanics, and remediation guidance.
+
+## Configuration (`appsize.config.json`)
+
+`appsize` discovers `appsize.config.jsonc`, `appsize.config.json`, or `.appsizerc.json` walking upward from `cwd` (comments and trailing commas supported):
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/arjunrawal1/appsize/main/schemas/appsize.config.schema.json",
+  "failOn": "error",
+  "budgets": {
+    "maxDownloadSize": "45MB",
+    "maxIncrease": "500KB",
+    "minScore": 80,
+    "categories": {
+      "assets": { "maxDownloadSize": "12MB" }
+    }
+  },
+  "pillars": { "Binary": "error", "Assets": "warn" },
+  "rules": { "binary/swift-reflection-metadata": "off" },
+  "ignore": {
+    "paths": ["Frameworks/LegacySDK.framework/**"],
+    "tags": ["fonts"],
+    "findings": [
+      {
+        "id": "binary/swift-reflection-metadata",
+        "reason": "Mirror reflection required for analytics serializer",
+        "expires": "2027-06-01"
+      }
+    ]
+  }
+}
+```
+
+Note: findings suppressed in `ignore.findings` are still accounted for in `audit.acceptedPoints` so ignoring issues cannot silently inflate the headline score.
+
+## Exit Codes
+
+| Code | Meaning |
+| :---: | :--- |
+| `0` | Success: analysis/diff completed, all budgets passed, no blocking findings. |
+| `1` | Gate failure: size/score/category budget breached or blocking finding triggered (`--fail-on`). |
+| `2` | Execution error: invalid arguments, malformed config, missing/corrupt bundle, or `--score` omitted (returns JSON error envelope when `--json` is passed). |
+| `<code>` | Custom `--warning-exit-code <code>` when warnings exist without exit-1 failures. |
+
+## Recommended Agent Optimization Loop
+
+1. **Snapshot baseline & inspect structured findings:**
    ```bash
-   npx appsize inspect <bundle> --json
+   npx appsize inspect <bundle> --json --json-out before.json
    ```
-2. **Prioritize findings by severity and `reclaimableBytes`**:
-   - `unused-macho-slices`: Remove simulator (`x86_64`/`i386`) or legacy (`armv7`) slices via XCFrameworks or `lipo -remove`.
-   - `debug-artifacts`: Exclude `.dSYM`, `.js.map`, `.bc`, and static `.a` archives from bundle copy phases.
-   - `unstripped-macho`: Set `STRIP_INSTALLED_PRODUCT = YES`, `DEPLOYMENT_POSTPROCESSING = YES`, `STRIP_STYLE = non-global`, `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`.
-   - `embedded-bitcode`: Set `ENABLE_BITCODE = NO` and run `xcrun bitcode_strip <bin> -r -o <bin>` on vendor binaries.
-   - `unstripped-elf`: Ensure release `.so` libs are stripped (`llvm-strip --strip-unneeded`) and not preserved by `jniLibs.keepDebugSymbols`.
-   - `multi-abi-universal-apk`: Switch release distribution to `.aab` (Play App Signing) or configure `splits.abi` in Gradle.
-   - `duplicate-frameworks`: Change extension targets to "Do Not Embed" for shared frameworks and resolve via `@rpath` (`../../Frameworks`).
-   - `duplicate-files`: Deduplicate identical assets flagged by SHA-256 into a shared resource bundle.
-   - `oversized-images` / `uncompressed-media` / `unused-1x-assets`: Move iOS images into `Assets.car` or convert loose PNG/JPEG to HEIC/WebP; transcode WAV/AIFF to AAC/Opus; remove `@1x` variants.
-3. **Verify the fix** by re-building and running `npx appsize diff before.json <new-bundle>` to confirm download/install savings and improved Health Score.
+   Read `audit.score`, `audit.projected` (top-3 fix simulation), and `audit.findings` (already sorted worst-first by `headlinePoints` and `netReclaimableDownloadBytes`).
+2. **Deep-dive top findings before editing build settings or assets:**
+   ```bash
+   npx appsize why 1 <bundle> --json
+   ```
+   Follow `finding.fix.steps` and inspect `finding.evidence` and `finding.files`.
+3. **Apply minimal, high-impact fixes** in Xcode build settings, Gradle/R8/bundletool config, Hermes/Flutter build flags, or asset pipelines.
+4. **Rebuild and verify exact savings:**
+   ```bash
+   npx appsize diff before.json <rebuilt-bundle> --json
+   ```
+   Confirm `deltas.downloadSize < 0`, resolved findings in `resolvedFindings`, zero unintended `newFindings`, and improved `headAnalysis.audit.score`.

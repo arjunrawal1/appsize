@@ -199,19 +199,19 @@ fs.writeFileSync(path.join(tmpDir, 'bloated.ipa'), buildZip([
 NODE_EOF
 
 # 2. Check --version and --help
-echo "[1/9] Checking --version and --help..."
+echo "[1/10] Checking --version and --help..."
 VER="$(node "$CLI" --version)"
 test -n "$VER"
 node "$CLI" --help | grep -q "appsize why"
 
 # 3. Inspect JSON determinism, shorthand alias, zero underscore keys, and Draft 2020-12 schema validation
-echo "[2/9] Checking inspect --json determinism, shorthand, and schema..."
+echo "[2/10] Checking inspect --json determinism, shorthand, and schema..."
 node "$CLI" inspect "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/run1.json"
 node "$CLI" "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/run2.json"
 node "$CLI" inspect "${TMP_DIR}/clean.ipa" --json > "${TMP_DIR}/clean.json"
 
 # 4. Diff JSON + Markdown + comment-id + HTML treemap + determinism
-echo "[3/9] Checking diff --json, --markdown --comment-id, --html, init-ci, and determinism..."
+echo "[3/10] Checking diff --json, --markdown --comment-id, --html, init-ci, and determinism..."
 node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --json --html "${TMP_DIR}/diff.html" > "${TMP_DIR}/diff1.json"
 node "$CLI" diff "${TMP_DIR}/clean.json" "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/diff2.json"
 node "$CLI" inspect "${TMP_DIR}/bloated.ipa" --html "${TMP_DIR}/inspect.html" --quiet > /dev/null
@@ -227,7 +227,7 @@ grep -q "comment-id: android" "${INIT_DIR}/.github/workflows/appsize.yml"
 grep -q "save-baseline-artifact: true" "${INIT_DIR}/.github/workflows/appsize.yml"
 
 # 5. Subcommands: why & rules (including config mutations)
-echo "[4/9] Checking why and rules subcommands..."
+echo "[4/10] Checking why and rules subcommands..."
 node "$CLI" why 1 "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/why1.json"
 node "$CLI" why unstripped-macho "${TMP_DIR}/bloated.ipa" --json > "${TMP_DIR}/why2.json"
 node "$CLI" rules list --json > "${TMP_DIR}/rules-list.json"
@@ -246,7 +246,7 @@ mkdir -p "$CFG_DIR"
 )
 
 # 6. --score, --json-out, --json-compact
-echo "[5/9] Checking --score, --json-out, and --json-compact..."
+echo "[5/10] Checking --score, --json-out, and --json-compact..."
 SCORE="$(node "$CLI" inspect "${TMP_DIR}/clean.ipa" --score)"
 test "$SCORE" = "100"
 
@@ -261,7 +261,7 @@ LINE_COUNT="$(wc -l < "${TMP_DIR}/compact.json" | tr -d ' ')"
 test "$LINE_COUNT" -eq 1
 
 # 7. Exit codes: 0, 1, 2, custom --warning-exit-code
-echo "[6/9] Checking exit codes (0, 1, 2, custom --warning-exit-code)..."
+echo "[6/10] Checking exit codes (0, 1, 2, custom --warning-exit-code)..."
 node "$CLI" inspect "${TMP_DIR}/clean.ipa" --max-size 100MB --quiet > /dev/null
 
 set +e
@@ -301,12 +301,12 @@ set -e
 test "$CODE_WARN" -eq 42
 
 # 8. Coding-agent env auto-detection
-echo "[7/9] Checking coding-agent env auto-detection..."
+echo "[7/10] Checking coding-agent env auto-detection..."
 AGENT_OUT="$(CURSOR_AGENT=1 node "$CLI" inspect "${TMP_DIR}/bloated.ipa" --no-color)"
 echo "$AGENT_OUT" | grep -q "Agent guidance:"
 
 # 9. Determinism, zero underscore keys, byte-ledger invariant, and Draft 2020-12 Schema validation
-echo "[8/9] Validating JSON determinism, zero underscore keys, ledger invariant & Draft 2020-12 schemas..."
+echo "[8/10] Validating JSON determinism, zero underscore keys, ledger invariant & Draft 2020-12 schemas..."
 node - "$ROOT_DIR" "$TMP_DIR" "${CFG_DIR}/appsize.config.json" <<'NODE_EOF'
 const fs = require('node:fs');
 const path = require('node:path');
@@ -481,4 +481,18 @@ for (const [label, schema, data] of checks) {
 }
 NODE_EOF
 
-echo "[9/9] All smoke checks passed!"
+# 10. Verify install-skill --dry-run and auto-generated docs/rules.md freshness
+echo "[9/10] Checking install-skill --dry-run and docs/rules.md freshness..."
+SKILL_DIR="${TMP_DIR}/skill-check"
+mkdir -p "$SKILL_DIR"
+(cd "$SKILL_DIR" && node "$CLI" install-skill --target all --project --dry-run --json > "${TMP_DIR}/install-skill.json")
+node - "${TMP_DIR}/install-skill.json" <<'NODE_EOF'
+const fs = require('node:fs');
+const data = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+if (data.schemaVersion !== 1 || !data.ok || data.command !== 'install-skill' || data.results.length !== 4) {
+  throw new Error('install-skill --dry-run --json output invalid');
+}
+NODE_EOF
+node "${ROOT_DIR}/scripts/generate-rule-docs.mjs" --check
+
+echo "[10/10] All smoke checks passed!"

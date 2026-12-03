@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -35,6 +36,13 @@ import {
   renderWhyFindingTerminal,
   type RuleListRow,
 } from './reporters/terminal.js';
+import {
+  installSkill,
+  normalizeSkillTarget,
+  SKILL_TARGETS,
+  type SkillScope,
+  type SkillTarget,
+} from './skill/install.js';
 import {
   SCHEMA_VERSION,
   TOOL_VERSION,
@@ -87,6 +95,7 @@ Usage:
   appsize why <target> <bundle> [options]     Deep-dive on finding (rank, ID, fingerprint, or file path)
   appsize rules [list|explain|set|enable|disable|category|ignore-tag|unignore-tag]
   appsize init-ci [options]
+  appsize install-skill [options]
 
 Supported Formats:
   iOS:      .ipa, .xcarchive, .app
@@ -125,6 +134,9 @@ Diff Options:
 
 Init-CI Options:
   appsize init-ci [--platform ios|android|both] [--baseline artifact|cache|file] [--output <path>] [--force]
+
+Install-Skill Options:
+  appsize install-skill [--target cursor|claude|codex|opencode|all] [--project|--global] [--dry-run] [--force] [--json]
 
 Rules Subcommands:
   appsize rules list [--category <p>] [--tag <t>] [--platform ios|android] [--configured] [--json]
@@ -1133,6 +1145,7 @@ function runRulesCommand(args: string[], io: CliIo): number {
         tags: [...r.rule.meta.tags],
         title: r.rule.meta.title,
         summary: r.rule.meta.summary,
+        fixKind: r.rule.meta.fixKind,
         docs: r.rule.meta.docs,
       })),
     };
@@ -1187,6 +1200,7 @@ function runRulesCommand(args: string[], io: CliIo): number {
         rationale: rule.meta.rationale,
         detection: rule.meta.detection,
         remediation: rule.meta.remediation,
+        fixKind: rule.meta.fixKind,
         docs: rule.meta.docs,
       },
     };
@@ -1421,7 +1435,137 @@ function runInitCiCommand(args: string[], io: CliIo): number {
   return 0;
 }
 
-const KNOWN_COMMANDS = new Set(['inspect', 'diff', 'why', 'rules', 'init-ci']);
+function parseSkillTargetsValue(raw: string, out: SkillTarget[]): void {
+  const parts = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    throw new CliError(
+      'INVALID_ARGUMENTS',
+      `--target requires one of: ${SKILL_TARGETS.join(', ')}, or all`
+    );
+  }
+  for (const part of parts) {
+    const normalized = normalizeSkillTarget(part);
+    if (!normalized) {
+      throw new CliError(
+        'INVALID_ARGUMENTS',
+        `Unknown skill target "${part}". Valid targets: ${SKILL_TARGETS.join(', ')}, all`
+      );
+    }
+    if (normalized === 'all') {
+      for (const t of SKILL_TARGETS) {
+        if (!out.includes(t)) out.push(t);
+      }
+    } else if (!out.includes(normalized)) {
+      out.push(normalized);
+    }
+  }
+}
+
+function runInstallSkillCommand(args: string[], io: CliIo): number {
+  const startedAt = performance.now();
+  const cwd = io.cwd ?? process.cwd();
+  const homeDir = io.env?.HOME || io.env?.USERPROFILE || undefined;
+  const targets: SkillTarget[] = [];
+  let scope: SkillScope | undefined;
+  let dryRun = false;
+  let force = false;
+  let json = false;
+  let jsonOut: string | undefined;
+  let jsonCompact = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--target' || arg === '-t') {
+      parseSkillTargetsValue(parseRequiredValue(args, i, arg), targets);
+      i += 1;
+    } else if (arg.startsWith('--target=')) {
+      parseSkillTargetsValue(arg.slice('--target='.length), targets);
+    } else if (arg === '--global' || arg === '-g') {
+      if (scope === 'project') {
+        throw new CliError('INVALID_ARGUMENTS', 'Cannot combine --global and --project');
+      }
+      scope = 'global';
+    } else if (arg === '--project') {
+      if (scope === 'global') {
+        throw new CliError('INVALID_ARGUMENTS', 'Cannot combine --global and --project');
+      }
+      scope = 'project';
+    } else if (arg === '--dry-run') {
+      dryRun = true;
+    } else if (arg === '--force' || arg === '-f') {
+      force = true;
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg === '--json-compact') {
+      jsonCompact = true;
+    } else if (arg === '--json-out') {
+      jsonOut = parseRequiredValue(args, i, '--json-out');
+      i += 1;
+    } else if (arg.startsWith('--json-out=')) {
+      jsonOut = arg.slice('--json-out='.length);
+    } else if (arg === '-h' || arg === '--help') {
+      printHelp(io);
+      return 0;
+    } else {
+      throw new CliError('INVALID_ARGUMENTS', `Unknown option for install-skill: ${arg}`);
+    }
+  }
+
+  const resolvedScope: SkillScope = scope ?? 'project';
+  const result = installSkill({
+    targets: targets.length > 0 ? targets : undefined,
+    scope: resolvedScope,
+    cwd,
+    homeDir,
+    dryRun,
+    force,
+  });
+
+  const elapsedMilliseconds = Math.max(0, Math.round(performance.now() - startedAt));
+  const payload: JsonEnvelope & Record<string, unknown> = {
+    schemaVersion: SCHEMA_VERSION,
+    ok: true,
+    command: 'install-skill',
+    toolVersion: TOOL_VERSION,
+    complete: true,
+    skippedChecks: [],
+    elapsedMilliseconds,
+    error: null,
+    scope: result.scope,
+    dryRun: result.dryRun,
+    force: result.force,
+    autoDetected: result.autoDetected,
+    sourcePath: result.sourcePath,
+    targets: result.targets,
+    results: result.results,
+  };
+
+  const emitJsonToStdout = json || (jsonCompact && !jsonOut);
+  if (jsonOut) {
+    writeJsonOut(jsonOut, payload, jsonCompact, cwd);
+  }
+
+  if (emitJsonToStdout) {
+    io.stdout(serializeJson(payload, jsonCompact));
+  } else {
+    const modeLabel = result.dryRun ? 'Dry run — ' : '';
+    const detectLabel = result.autoDetected ? ' (auto-detected)' : '';
+    io.stdout(
+      `${modeLabel}appsize SKILL.md (${result.scope}${detectLabel})\n`
+    );
+    for (const entry of result.results) {
+      const reason = entry.reason ? ` (${entry.reason})` : '';
+      io.stdout(`  [${entry.status}] ${entry.target}: ${entry.destinationPath}${reason}\n`);
+    }
+  }
+
+  return 0;
+}
+
+const KNOWN_COMMANDS = new Set(['inspect', 'diff', 'why', 'rules', 'init-ci', 'install-skill']);
 
 export function runCli(argv: string[], io: CliIo = DEFAULT_IO): number {
   const startedAt = performance.now();
@@ -1463,6 +1607,8 @@ export function runCli(argv: string[], io: CliIo = DEFAULT_IO): number {
         return runRulesCommand(rest, io);
       case 'init-ci':
         return runInitCiCommand(rest, io);
+      case 'install-skill':
+        return runInstallSkillCommand(rest, io);
       default: {
         // Shorthand: `appsize <path> [options]` -> `appsize inspect <path> [options]`
         if (!first.startsWith('-')) {

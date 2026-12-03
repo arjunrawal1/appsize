@@ -94,4 +94,19 @@ export {
   type TerminalReportOptions,
 } from './reporters/terminal.js';
 
+export {
+  detectSkillTargets,
+  installSkill,
+  normalizeSkillTarget,
+  resolveSkillSourcePath,
+  resolveSkillTargetPath,
+  SKILL_TARGETS,
+  type SkillInstallEntry,
+  type SkillInstallOptions,
+  type SkillInstallResult,
+  type SkillInstallStatus,
+  type SkillScope,
+  type SkillTarget,
+} from './skill/install.js';
+
 export * from './types.js';

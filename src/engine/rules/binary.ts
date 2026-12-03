@@ -26,6 +26,7 @@ export const unusedMachOSlicesRule: Rule = {
       'Parses FAT/FAT64 Mach-O headers and LC_BUILD_VERSION load commands to flag any simulator (including Apple Silicon arm64 simulator) or legacy 32-bit slice.',
     remediation:
       'Distribute vendor SDKs as XCFrameworks or strip unused slices with `lipo -remove <arch>` during archive build phases.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryunused-macho-slices`,
   },
   run(ctx) {
@@ -113,6 +114,7 @@ export const embeddedBitcodeRule: Rule = {
       'Checks Mach-O LC_SEGMENT / LC_SEGMENT_64 commands for __LLVM segments or __bitcode/__bundle sections on surviving slices.',
     remediation:
       'Set ENABLE_BITCODE = NO and strip bitcode from prebuilt vendor frameworks with `xcrun bitcode_strip <binary> -r -o <binary>`.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryembedded-bitcode`,
   },
   run(ctx) {
@@ -193,6 +195,7 @@ export const flutterUnsplitDebugInfoRule: Rule = {
       'Checks detected Flutter AOT binaries (`App.framework/App` on iOS, `lib/*/libapp.so` on Android) for embedded DWARF `.debug_*` or symbol table sections.',
     remediation:
       'Build release artifacts with `flutter build ipa --obfuscate --split-debug-info=build/symbols` or `flutter build appbundle --obfuscate --split-debug-info=build/symbols`.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryflutter-unsplit-debug-info`,
   },
   run(ctx) {
@@ -277,6 +280,7 @@ export const unstrippedElfRule: Rule = {
       'Parses 32/64-bit ELF section headers across native .so files and measures .symtab, .strtab, and .debug_*/.zdebug_* section sizes.',
     remediation:
       'Strip native libraries in release builds with `llvm-strip --strip-unneeded` and avoid keeping debug symbols in `packaging.jniLibs.keepDebugSymbols`.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryunstripped-elf`,
   },
   run(ctx) {
@@ -363,6 +367,7 @@ export const unstrippedMachORule: Rule = {
       'Inspects LC_SYMTAB nlist/nlist_64 entries on surviving device slices to count N_STAB debug symbols and local N_SECT symbols and estimate strippable symbol/string table bytes.',
     remediation:
       'Enable STRIP_INSTALLED_PRODUCT = YES, DEPLOYMENT_POSTPROCESSING = YES, STRIP_STYLE = non-global, and DEBUG_INFORMATION_FORMAT = dwarf-with-dsym in Release builds.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryunstripped-macho`,
   },
   run(ctx) {
@@ -461,6 +466,7 @@ export const swiftReflectionMetadataRule: Rule = {
       'Sums __swift5_* metadata sections across surviving arm64 slices and triggers when total size meets or exceeds thresholds.swiftMetadataBytes (default 512 KB).',
     remediation:
       'Set SWIFT_REFLECTION_METADATA_LEVEL = none (or -Xfrontend -disable-reflection-metadata) in Release builds if Mirror reflection is unused.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryswift-reflection-metadata`,
   },
   run(ctx) {
@@ -548,6 +554,7 @@ export const elf16KbAlignmentRule: Rule = {
       'Inspects ELF64 program headers (`PT_LOAD`) across `arm64-v8a` and `x86_64` `.so` libraries and flags any binary where `minLoadAlign < 16384` or is not a multiple of 16384.',
     remediation:
       'Upgrade to Android NDK r28+ (default 16 KB alignment) or pass `-Wl,-z,max-page-size=16384` to the linker and upgrade prebuilt third-party SDKs.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryelf-16kb-alignment`,
   },
   run(ctx) {
@@ -619,6 +626,7 @@ export const unobfuscatedDexRule: Rule = {
       'Sums parsed DEX file sizes and inspects class-name obfuscation ratio across `class_defs`; triggers when total DEX size >= 2 MB and `likelyObfuscated === false`.',
     remediation:
       'Enable `isMinifyEnabled = true` and `isShrinkResources = true` in your Android release buildType.',
+    fixKind: 'build-setting',
     docs: `${DOCS_BASE}#binaryunobfuscated-dex`,
   },
   run(ctx) {

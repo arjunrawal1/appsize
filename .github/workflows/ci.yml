@@ -41,6 +41,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Verify rule docs
+        run: node scripts/generate-rule-docs.mjs --check
+
       - name: Smoke tests
         run: bash scripts/smoke-test.sh
 

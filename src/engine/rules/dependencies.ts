@@ -78,6 +78,7 @@ export const unusedSwiftStdlibCopyRule: Rule = {
       'Checks `Info.plist` `MinimumOSVersion >= 12.2` and flags any `libswift*.dylib` file embedded in `Frameworks/`.',
     remediation:
       'Set `ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = NO` (and raise deployment targets of all embedded frameworks/pods to iOS 12.2+).',
+    fixKind: 'dependency',
     docs: `${DOCS_BASE}#dependenciesunused-swift-stdlib-copy`,
   },
   run(ctx) {
@@ -152,6 +153,7 @@ export const rnDualJsEngineRule: Rule = {
       'Triggers when detected React Native JS engines include more than one runtime (e.g., both `hermes` and `jsc`), claiming the secondary engine’s native libraries.',
     remediation:
       'Remove the unused JS engine dependency (`jsc-android` / `JavaScriptCore` / `libjsc.so`) and exclude transitive JSC artifacts in Gradle or Podfile.',
+    fixKind: 'dependency',
     docs: `${DOCS_BASE}#dependenciesrn-dual-js-engine`,
   },
   run(ctx) {
@@ -224,6 +226,7 @@ export const androidMetaInfKotlinBloatRule: Rule = {
       'Collects `META-INF/*.kotlin_module`, `kotlin/**/*.kotlin_builtins`, `DebugProbesKt.bin`, `META-INF/*.version`, and license/notice files (preserving signing & `META-INF/services/*`) and triggers when total uncompressed size >= 100 KB.',
     remediation:
       'Exclude unnecessary metadata via `android.packaging.resources.excludes` in `app/build.gradle.kts`.',
+    fixKind: 'dependency',
     docs: `${DOCS_BASE}#dependenciesandroid-meta-inf-kotlin-bloat`,
   },
   run(ctx) {
@@ -296,6 +299,7 @@ export const excessiveDynamicFrameworksRule: Rule = {
       'Counts unique embedded dynamic frameworks/dylibs in host app `Frameworks/` (excluding `libswift*.dylib` and extension duplicates) and triggers when count > thresholds.maxDynamicFrameworks (default 6).',
     remediation:
       'Link internal modules and CocoaPods/SPM libraries statically (`use_frameworks! :linkage => :static`) or enable Mergeable Libraries in Xcode 15+.',
+    fixKind: 'dependency',
     docs: `${DOCS_BASE}#dependenciesexcessive-dynamic-frameworks`,
   },
   run(ctx) {
@@ -363,6 +367,7 @@ export const heavyThirdPartySdkRule: Rule = {
       'Identifies third-party iOS frameworks or Android DEX package prefixes consuming >= thresholds.heavySdkMinShare (default 15%) of download size (with >= 256 KB floor). Unscored attribution hotspot.',
     remediation:
       'Audit whether all sub-modules of this SDK are needed, check for lighter modular subspecs/artifacts, or evaluate deferring initialization/feature modules.',
+    fixKind: 'info',
     docs: `${DOCS_BASE}#dependenciesheavy-third-party-sdk`,
   },
   run(ctx) {

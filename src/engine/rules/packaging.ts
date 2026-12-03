@@ -25,6 +25,7 @@ export const debugArtifactsRule: Rule = {
       'Flags all files classified into the debug category within the shipped app payload (sibling dSYMs outside .xcarchive .app bundles are excluded).',
     remediation:
       'Exclude .dSYM, .map, .bc, .a, and .swiftmodule files from bundle copy phases and upload symbols/source maps separately to crash reporting.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingdebug-artifacts`,
   },
   run(ctx) {
@@ -87,6 +88,7 @@ export const multiAbiUniversalApkRule: Rule = {
       'Triggers on .apk bundles containing more than one ABI directory under lib/ and claims all non-primary ABI .so libraries.',
     remediation:
       'Publish an Android App Bundle (.aab) so Google Play delivers per-ABI splits, or enable `splits.abi` in Gradle.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingmulti-abi-universal-apk`,
   },
   run(ctx) {
@@ -170,6 +172,7 @@ export const rnHermesDebugInfoRule: Rule = {
       'Parses Hermes `.hbc` headers across detected React Native bundles and flags bundles with `debugInfoOffset > 0` and `debugInfoBytes > 0`.',
     remediation:
       'Pass `-O` and strip debug info (avoid `-g`) during `hermesc` compilation, and upload external `.hbc.map` source maps separately.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingrn-hermes-debug-info`,
   },
   run(ctx) {
@@ -252,6 +255,7 @@ export const androidExtractNativeLibsMismatchRule: Rule = {
       'Cross-checks `AndroidManifest.xml` `android:extractNativeLibs` against the actual ZIP compression method (`0` = stored, `8` = deflated) of `.so` files.',
     remediation:
       'Align `packaging.jniLibs.useLegacyPackaging` with `android:extractNativeLibs` (prefer `useLegacyPackaging = false` + `extractNativeLibs="false"` on modern Android).',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingandroid-extract-native-libs-mismatch`,
   },
   run(ctx) {
@@ -352,6 +356,7 @@ export const rnJsInsteadOfHermesRule: Rule = {
       'Inspects detected React Native JS bundles (`main.jsbundle`, `assets/index.android.bundle`, etc.) and flags plain JS bundles that are unminified or >= 500 KB.',
     remediation:
       'Enable Hermes in React Native / Expo release builds and ensure Metro minification is enabled.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingrn-js-instead-of-hermes`,
   },
   run(ctx) {
@@ -443,6 +448,7 @@ export const localizationBloatRule: Rule = {
       'On iOS aggregates `.lproj` files (>= thresholds.localizationMinCount or >= thresholds.localizationMinShare with >= 512 KB). On Android APKs (or AABs with language splits disabled), flags `resourceTable.locales.length >= thresholds.localizationMinCount`.',
     remediation:
       'Audit supported locales (`CFBundleLocalizations` on iOS; `androidResources.localeFilters` / `resConfigs` on Android) and prune unused SDK locales.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packaginglocalization-bloat`,
   },
   run(ctx) {
@@ -588,6 +594,7 @@ export const aabSplitsDisabledRule: Rule = {
       'Parses `BundleConfig.pb` split dimensions and flags when any of `ABI`, `SCREEN_DENSITY`, or `LANGUAGE` splits is explicitly disabled (`negate: true`).',
     remediation:
       'Re-enable `enableSplit = true` under `android.bundle { abi { ... } density { ... } language { ... } }` in Gradle.',
+    fixKind: 'packaging',
     docs: `${DOCS_BASE}#packagingaab-splits-disabled`,
   },
   run(ctx) {

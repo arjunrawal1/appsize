@@ -104,6 +104,7 @@ export const unused1xAssetsRule: Rule = {
       'Detects loose PNG/JPEG files with @2x/@3x siblings and @1x Assets.car bitmap renditions paired with @2x/@3x siblings when MinimumOSVersion >= 13.0.',
     remediation:
       'Remove unused @1x variants or switch Asset Catalog image sets to single-scale vectors / @2x+@3x only.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsunused-1x-assets`,
   },
   run(ctx) {
@@ -248,6 +249,7 @@ export const uncompressedMediaRule: Rule = {
       'Flags .wav, .aif, .aiff, .bmp, .tif, and .tiff files with uncompressed size >= thresholds.uncompressedMediaBytes (default 50 KB).',
     remediation:
       'Transcode WAV/AIFF audio to AAC (.m4a) or Opus (.ogg) at 96–128 kbps, and convert BMP/TIFF images to WebP, HEIC, or optimized PNG.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsuncompressed-media`,
   },
   run(ctx) {
@@ -337,6 +339,7 @@ export const oversizedLooseImagesRule: Rule = {
       'Flags loose .png, .jpg, and .jpeg files whose uncompressed size is >= thresholds.oversizedImageBytes (default 100 KB).',
     remediation:
       'Move iOS images into Assets.car with HEIF/lossy compression or convert large photos to HEIC/WebP; on Android convert drawables to WebP.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsoversized-loose-images`,
   },
   run(ctx) {
@@ -423,6 +426,7 @@ export const assetCatalogUncompressedRenditionsRule: Rule = {
       'Inspects decoded CTSI renditions inside Assets.car and flags renditions >= thresholds.uncompressedRenditionBytes (default 256 KB) using raw/rle encoding or PDF pixel format.',
     remediation:
       'Enable Lossy or GPU Best Compression in the Asset Catalog image set attributes, or convert large photographic images to HEIF/JPEG.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsasset-catalog-uncompressed-renditions`,
   },
   run(ctx) {
@@ -522,6 +526,7 @@ export const unoptimizedVideoAudioRule: Rule = {
       'Flags compressed video/audio files (.mp4, .mov, .m4v, .mp3, .m4a, .aac, .flac, .ogg, .opus, .caf) with uncompressed size >= thresholds.largeMediaBytes (default 1 MB).',
     remediation:
       'Re-encode video with HEVC/H.265 (or AV1) at target mobile resolution, use Opus/AAC-HE for audio, or move clips to On-Demand Resources / Play Asset Delivery / CDN.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsunoptimized-video-audio`,
   },
   run(ctx) {
@@ -605,6 +610,7 @@ export const oversizedFontsRule: Rule = {
       'Flags un-tree-shaken Flutter MaterialIcons/CupertinoIcons (>= 150 KB) and any .ttf/.otf/.ttc/.woff font file >= thresholds.oversizedFontBytes (default 300 KB).',
     remediation:
       'Subset fonts to required Unicode ranges with `pyftsubset`, adopt variable fonts, and ensure Flutter builds use `--tree-shake-icons` (do not pass `--no-tree-shake-icons`).',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsoversized-fonts`,
   },
   run(ctx) {
@@ -721,6 +727,7 @@ export const unminifiedDataFilesRule: Rule = {
       'Samples up to 64 KB of text .json, .lottie, .geojson, and .xml files >= thresholds.unminifiedDataBytes (default 50 KB) and flags files with >= 20% removable whitespace.',
     remediation:
       'Minify JSON/Lottie/GeoJSON/XML files during build (e.g. `jq -c .`) or switch Lottie JSON animations to `.lottie` compressed dotLottie format.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsunminified-data-files`,
   },
   run(ctx) {
@@ -825,6 +832,7 @@ export const androidMultiDensityDrawablesRule: Rule = {
       'On Android `.apk` bundles, groups bitmap drawables/mipmaps by density qualifier and flags when >= 3 density buckets exist with >= 50 KB of non-primary density bitmaps.',
     remediation:
       'Publish an Android App Bundle (`.aab`) with density splits enabled, replace flat raster icons with VectorDrawable XML, or configure `splits.density` in Gradle.',
+    fixKind: 'asset-optimization',
     docs: `${DOCS_BASE}#assetsandroid-multi-density-drawables`,
   },
   run(ctx) {

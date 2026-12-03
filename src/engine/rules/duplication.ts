@@ -85,6 +85,7 @@ export const duplicateFrameworksInExtensionsRule: Rule = {
       'Groups embedded frameworks by name across Frameworks/ and PlugIns/*.appex/Frameworks/ and claims redundant extension copies.',
     remediation:
       'Link extensions with @rpath pointing to ../../Frameworks and set "Do Not Embed" on shared frameworks in app extension targets.',
+    fixKind: 'deduplication',
     docs: `${DOCS_BASE}#duplicationduplicate-frameworks-in-extensions`,
   },
   run(ctx) {
@@ -188,6 +189,7 @@ export const rnFlutterCrossLayerAssetsRule: Rule = {
       'When Flutter or React Native is detected, lazily hashes size-matching files across framework-layer (`flutter_assets/` or `assets/`) and native-layer (`res/` or `.app` root) paths and flags SHA-256 identical pairs.',
     remediation:
       'Keep each shared asset in a single layer (load via Flutter/RN asset bridge or native resource) instead of bundling identical copies in both.',
+    fixKind: 'deduplication',
     docs: `${DOCS_BASE}#duplicationrn-flutter-cross-layer-assets`,
   },
   run(ctx) {
@@ -331,6 +333,7 @@ export const duplicateFilesRule: Rule = {
       'Groups files with identical uncompressed size >= thresholds.duplicateMinBytes (default 1 KB), lazily hashes candidate groups via SHA-256, and claims redundant copies.',
     remediation:
       'Deduplicate shared assets into a single shared resource bundle or remove redundant packaging steps.',
+    fixKind: 'deduplication',
     docs: `${DOCS_BASE}#duplicationduplicate-files`,
   },
   run(ctx) {
@@ -457,6 +460,7 @@ export const duplicateAssetsCarAndLooseRule: Rule = {
       'Matches normalized basenames of loose image/font files against named renditions inside `Assets.car` (excluding Xcode-generated `AppIcon*` and `LaunchImage*` files).',
     remediation:
       'Remove the loose duplicate file from Copy Bundle Resources and load it from the Asset Catalog via `UIImage(named:)` / `Image(...)`.',
+    fixKind: 'deduplication',
     docs: `${DOCS_BASE}#duplicationduplicate-assets-car-and-loose`,
   },
   run(ctx) {

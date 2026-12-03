@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    name: Verify, Pack, Release & Publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package.json version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if [ "${TAG}" != "v${PKG_VER}" ]; then
+            echo "::warning::Git tag ${TAG} differs from package.json version v${PKG_VER}"
+          fi
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Verify rule docs
+        run: node scripts/generate-rule-docs.mjs --check
+
+      - name: Smoke tests
+        run: bash scripts/smoke-test.sh
+
+      - name: Hygiene check
+        run: bash scripts/hygiene-check.sh
+
+      - name: Verify npm pack tarball (< 250 KB) and clean-room install
+        run: |
+          PACK_DIR="$(mktemp -d)"
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$PACK_DIR" "$SMOKE_DIR"' EXIT
+
+          TARBALL="$(npm pack --pack-destination "$PACK_DIR" | tail -n 1)"
+          TARBALL_PATH="${PACK_DIR}/${TARBALL}"
+          SIZE_BYTES="$(wc -c < "$TARBALL_PATH" | tr -d ' ')"
+          echo "Packed tarball: ${TARBALL} (${SIZE_BYTES} bytes)"
+
+          if [ "$SIZE_BYTES" -ge 256000 ]; then
+            echo "::error::npm tarball exceeds 250 KB limit (${SIZE_BYTES} bytes)"
+            exit 1
+          fi
+
+          cd "$SMOKE_DIR"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$TARBALL_PATH"
+          npx appsize --version
+          npx appsize rules list --json > /dev/null
+          npx appsize install-skill --target all --project --dry-run --json > /dev/null
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists; skipping creation."
+          else
+            gh release create "$TAG" --generate-notes --title "$TAG" $PRERELEASE_FLAG
+          fi
+
+      - name: Update floating major tag for GitHub Actions Marketplace
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            MAJOR_TAG="v${BASH_REMATCH[1]}"
+            git tag -f "$MAJOR_TAG" "${GITHUB_SHA}"
+            git push -f origin "refs/tags/${MAJOR_TAG}"
+            echo "Updated floating major tag ${MAJOR_TAG} -> ${GITHUB_SHA}"
+          else
+            echo "Skipping floating major tag update for non-stable tag ${TAG}"
+          fi
+
+      - name: Publish to npm with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "NPM_TOKEN secret is not configured; skipping npm publish."
+            exit 0
+          fi
+          npm publish --provenance --access public

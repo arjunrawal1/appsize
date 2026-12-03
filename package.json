@@ -1,7 +1,7 @@
 {
   "name": "appsize",
-  "version": "0.1.0",
-  "description": "Open-source mobile app bundle size analyzer, optimizer, interactive HTML treemap, and GitHub PR size-diff CLI for iOS (.ipa/.xcarchive/.app) and Android (.aab/.apk)",
+  "version": "1.0.0",
+  "description": "Local-first, offline mobile app bundle size analyzer, 5-pillar diagnostic engine, zero-CDN interactive HTML treemap, and GitHub PR size-diff CLI for iOS, Android, React Native/Expo, and Flutter",
   "type": "module",
   "license": "MIT",
   "author": "Arjun Rawal",
@@ -16,16 +16,23 @@
   "keywords": [
     "ios",
     "android",
+    "react-native",
+    "expo",
+    "flutter",
     "ipa",
     "xcarchive",
     "aab",
     "apk",
     "bundle-size",
     "app-size",
+    "size-budget",
     "mach-o",
+    "assets-car",
     "dex",
     "elf",
+    "hermes",
     "treemap",
+    "github-action",
     "ci",
     "mobile"
   ],
@@ -46,6 +53,7 @@
   "files": [
     "dist",
     "schemas",
+    "docs/rules.md",
     "LICENSE",
     "README.md",
     "SKILL.md"
@@ -55,6 +63,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "docs:rules": "node scripts/generate-rule-docs.mjs",
+    "docs:rules:check": "node scripts/generate-rule-docs.mjs --check",
     "clean": "rm -rf dist"
   },
   "devDependencies": {
